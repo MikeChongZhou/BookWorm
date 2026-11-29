@@ -23,6 +23,7 @@ class ReaderScreen extends StatefulWidget {
   final bool? autoPlay;
   final Future<void> Function() persist;
   final SpeechEngine? speechEngine;
+  final ValueChanged<LocalBook>? onParagraphComplete;
   const ReaderScreen({
     super.key,
     required this.book,
@@ -31,6 +32,7 @@ class ReaderScreen extends StatefulWidget {
     this.autoPlay,
     required this.persist,
     this.speechEngine,
+    this.onParagraphComplete,
   });
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -89,6 +91,7 @@ class _ReaderScreenState extends State<ReaderScreen>
             widget.speechEngine ?? SelectedSpeech(),
             widget.persist,
           );
+    player.onParagraphComplete = widget.onParagraphComplete;
     player.addListener(changed);
     historyClock.start();
     historyTimer = Timer.periodic(

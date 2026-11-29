@@ -16,6 +16,11 @@ class AppLog {
   int _pending = 0, _dropped = 0;
   bool failed = false;
   static const allowedFields = {
+    'requests',
+    'bytes',
+    'nativeCode',
+    'phase',
+    'appState',
     'request',
     'provider',
     'model',

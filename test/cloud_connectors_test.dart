@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -59,6 +60,81 @@ void main() {
       expect(uploads, 4);
     },
   );
+  test('Google directory snapshot preserves concurrent upload identity and version', () async {
+    var listings = 0;
+    final gate = Completer<http.Response>();
+    final client = MockClient((r) async {
+      if (r.method == 'GET' && r.url.path == '/drive/v3/files') {
+        listings++;
+        if (listings == 2) return gate.future;
+        return http.Response(
+          jsonEncode({
+            'files': [
+              {'id': 'old-id', 'name': 'existing', 'version': '1'},
+            ],
+          }),
+          200,
+        );
+      }
+      if (r.method == 'POST') {
+        expect(r.url.queryParameters['fields'], 'id,version');
+        return http.Response(
+          '',
+          200,
+          headers: {
+            'location': 'https://www.googleapis.com/upload-session/test',
+          },
+        );
+      }
+      if (r.method == 'PUT') {
+        return http.Response(jsonEncode({'id': 'new-id', 'version': '3'}), 200);
+      }
+      expect(r.url.path, '/drive/v3/files/new-id');
+      return http.Response.bytes([7], 200);
+    });
+    final drive = GoogleDriveProvider(FakeSession(client));
+    await drive.list();
+    expect(drive.revisionOf('existing'), 'old-id:1');
+    final snapshot = drive.list();
+    await Future<void>.delayed(Duration.zero);
+    await drive.write('new', Uint8List.fromList([7]));
+    gate.complete(
+      http.Response(
+        jsonEncode({
+          'files': [
+            {'id': 'old-id', 'name': 'existing', 'version': '1'},
+          ],
+        }),
+        200,
+      ),
+    );
+    expect(await snapshot, contains('new'));
+    expect(drive.revisionOf('new'), 'new-id:3');
+    expect(await drive.read('new'), [7]);
+  });
+
+  test('OneDrive revisions track returned item identity and eTag', () async {
+    final client = MockClient((r) async {
+      if (r.method == 'GET') {
+        expect(r.url.queryParameters[r'$select'], contains('eTag'));
+        return http.Response(
+          jsonEncode({
+            'value': [
+              {'name': 'progress', 'id': 'item', 'eTag': 'v1'},
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response(jsonEncode({'id': 'item', 'eTag': 'v2'}), 200);
+    });
+    final drive = OneDriveProvider(FakeSession(client));
+    await drive.list();
+    expect(drive.revisionOf('progress'), 'item:v1');
+    await drive.write('progress', Uint8List.fromList([1]));
+    expect(drive.revisionOf('progress'), 'item:v2');
+  });
+
   test('concurrent OAuth requests share one refresh exchange', () async {
     FlutterSecureStorage.setMockInitialValues({
       'bookworm_test_refresh': 'refresh-token',

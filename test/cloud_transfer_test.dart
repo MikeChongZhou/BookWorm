@@ -117,7 +117,9 @@ void main() {
       LibrarySync(a, 'aaaa').run(cloud),
       throwsA(isA<CloudFailure>()),
     );
-    final firstKey = cloud.files.keys.single;
+    final firstKey = cloud.files.keys
+        .where((key) => key.endsWith('.part'))
+        .single;
     expect(cloud.files.containsKey('book-$id.manifest'), isFalse);
     final writes = cloud.writes[firstKey];
     cloud.failWriteAfter = null;

@@ -143,7 +143,11 @@ class ReadingPlayer extends ChangeNotifier {
   final SpeechEngine engine;
   final TranslationSettings translationSettings;
   final ParagraphTranslator translator;
+  void Function(LocalBook book)? onParagraphComplete;
   ParagraphLesson? _lesson;
+  Future<(ParagraphLesson?, Object?, StackTrace?)>? _pendingLesson;
+  (ParagraphLesson?, Object?, StackTrace?)? _lessonResult;
+  bool _skipLesson = false;
   String _lessonKey = '';
   int _lessonEnd = 0, _lessonPhase = 0, _lessonCursor = 0;
   Duration _lessonWithin = Duration.zero;
@@ -164,6 +168,9 @@ class ReadingPlayer extends ChangeNotifier {
 
   void resetTranslation() {
     _lesson = null;
+    _pendingLesson = null;
+    _lessonResult = null;
+    _skipLesson = false;
     _lessonKey = '';
     _lessonPhase = 0;
     _lessonCursor = 0;
@@ -422,7 +429,17 @@ class ReadingPlayer extends ChangeNotifier {
         AppLog.instance.record(
           'audio',
           'playback_failed',
-          fields: {'errorType': e.runtimeType.toString()},
+          fields: {
+            'errorType': e.runtimeType.toString(),
+            'phase': translationMode && _lessonKey.isNotEmpty
+                ? [
+                    'original',
+                    'translation',
+                    'background',
+                    'repeat',
+                  ][_lessonPhase.clamp(0, 3)]
+                : 'reading',
+          },
         );
         error = '听书失败：$e';
       }
@@ -435,6 +452,21 @@ class ReadingPlayer extends ChangeNotifier {
       await _save();
       notifyListeners();
     }
+  }
+
+  String originalSpeechLanguage(String text) {
+    if (translationSettings.sourceLanguage != 'auto') {
+      return translationSettings.sourceLanguage;
+    }
+    if (RegExp(r'[\u3040-\u30ff]').hasMatch(text)) return 'ja';
+    final han = RegExp(r'[\u3400-\u9fff]').allMatches(text).length;
+    final latin = RegExp(r'[A-Za-z]').allMatches(text).length;
+    if (han > 0 && han * 2 >= latin) return 'zh';
+    final previous = _lastSourceLanguage?.split('-').first;
+    if (previous != null && !['zh', 'ja'].contains(previous)) {
+      return _lastSourceLanguage!;
+    }
+    return 'en';
   }
 
   Future<void> _playTranslatedParagraph(int generation) async {
@@ -454,26 +486,54 @@ class ReadingPlayer extends ChangeNotifier {
     _studyActive = true;
     _spokenSection = section;
     try {
-      if (_lessonKey != key || _lesson == null) {
+      if (_lessonKey != key) {
         resetTranslation();
         _lessonKey = key;
         _lessonEnd = end;
         book.locate(section, start);
         book.audioOffsetMs = 0;
-        lessonStatus = '正在生成译文';
-        lessonText = original;
-        buffering = true;
-        notifyListeners();
-        final value = await translator.translate(
-          original: original,
-          targetLanguage: target,
-          bookTitle: book.title,
-          chapterTitle: book.sections[section].title,
-          includeBackground: translationSettings.includeBackground,
-        );
-        if (generation != _generation || disposed) return;
-        _lesson = value;
-        _lastSourceLanguage = value.sourceLanguage;
+      }
+      if (_lesson == null && _pendingLesson == null && !_skipLesson) {
+        if (_lessonResult?.$2 != null) {
+          _lessonPhase = 0;
+          _lessonCursor = 0;
+          _lessonWithin = Duration.zero;
+        }
+        _lessonResult = null;
+        // Attach both success and failure handlers immediately. A fast service
+        // failure must not interrupt the original or become an unhandled Future.
+        late final Future<(ParagraphLesson?, Object?, StackTrace?)> pending;
+        pending =
+            Future<ParagraphLesson>.sync(
+              () => translator.translate(
+                original: original,
+                targetLanguage: target,
+                bookTitle: book.title,
+                chapterTitle: book.sections[section].title,
+                includeBackground: translationSettings.includeBackground,
+              ),
+            ).then<(ParagraphLesson?, Object?, StackTrace?)>(
+              (value) {
+                if (!disposed &&
+                    _lessonKey == key &&
+                    identical(_pendingLesson, pending)) {
+                  _lesson = value;
+                  _lessonResult = (value, null, null);
+                  _lastSourceLanguage = value.sourceLanguage;
+                }
+                return (value, null, null);
+              },
+              onError: (Object error, StackTrace stack) {
+                final outcome = (null, error, stack);
+                if (!disposed &&
+                    _lessonKey == key &&
+                    identical(_pendingLesson, pending)) {
+                  _lessonResult = outcome;
+                }
+                return outcome;
+              },
+            );
+        _pendingLesson = pending;
       }
       if (engine is NextSpeech) (engine as NextSpeech).nextText(null);
       if (engine is AheadSpeech) (engine as AheadSpeech).ahead([]);
@@ -483,6 +543,57 @@ class ReadingPlayer extends ChangeNotifier {
             !key.endsWith(translationSettings.fingerprint)) {
           resetTranslation();
           return;
+        }
+        if (_lessonPhase > 0 && _lesson == null) {
+          if (_skipLesson || _lessonResult == null) {
+            if (!_skipLesson) {
+              _skipLesson = true;
+              _pendingLesson = null;
+              _lessonWithin = Duration.zero;
+              if (translator is TranslationCancellation) {
+                (translator as TranslationCancellation).cancelPending();
+              }
+              AppLog.instance.record(
+                'translation',
+                'deadline_missed',
+                fields: {'reason': 'original_finished'},
+              );
+            }
+            final notice = switch (target.split('-').first) {
+              'zh' => '本次翻译未及时获得 AI 响应',
+              'es' => 'La traducción no recibió respuesta de la IA a tiempo.',
+              'fr' => 'La traduction n’a pas reçu de réponse à temps.',
+              'de' => 'Die Übersetzung hat nicht rechtzeitig eine KI-Antwort erhalten.',
+              'ja' => '翻訳の応答が間に合いませんでした。',
+              _ => 'The AI translation was not ready in time.',
+            };
+            lessonStatus = '提示';
+            lessonText = notice;
+            buffering = true;
+            notifyListeners();
+            if (engine is SpeechLanguage) {
+              await (engine as SpeechLanguage).language(target);
+            }
+            if (generation != _generation || disposed) return;
+            if (mediaClock) {
+              (engine as SpeechTiming).startPosition(_lessonWithin);
+            }
+            buffering = mediaClock;
+            notifyListeners();
+            await engine.speak(notice);
+            if (generation != _generation || disposed) return;
+            _lessonPhase = 4;
+            _lessonCursor = 0;
+            _lessonWithin = Duration.zero;
+            break;
+          }
+          final outcome = _lessonResult!;
+          _pendingLesson = null;
+          if (outcome.$2 != null) {
+            Error.throwWithStackTrace(outcome.$2!, outcome.$3!);
+          }
+          _lesson = outcome.$1!;
+          _lastSourceLanguage = _lesson!.sourceLanguage;
         }
         if (_lessonPhase == 2) {
           if (!translationSettings.includeBackground) {
@@ -526,7 +637,10 @@ class ReadingPlayer extends ChangeNotifier {
         if (engine is SpeechLanguage) {
           await (engine as SpeechLanguage).language(
             _lessonPhase == 0 || _lessonPhase == 3
-                ? _lesson!.sourceLanguage
+                ? (translationSettings.sourceLanguage != 'auto'
+                      ? translationSettings.sourceLanguage
+                      : _lesson?.sourceLanguage ??
+                            originalSpeechLanguage(original))
                 : target,
           );
           if (generation != _generation || disposed) return;
@@ -543,6 +657,14 @@ class ReadingPlayer extends ChangeNotifier {
             _lessonCursor,
             engine is NextSpeech ? (engine as NextSpeech).chunkLimit : 160,
           );
+          if (engine is NextSpeech) {
+            final nextLimit = limit < text.length
+                ? chunkEnd(text, limit, (engine as NextSpeech).chunkLimit)
+                : limit;
+            (engine as NextSpeech).nextText(
+              limit < text.length ? text.substring(limit, nextLimit) : null,
+            );
+          }
           if (mediaClock) (engine as SpeechTiming).startPosition(_lessonWithin);
           _historyAudioPosition = null;
           _historyFallbackMs = 0;
@@ -573,6 +695,17 @@ class ReadingPlayer extends ChangeNotifier {
         book.audioOffsetMs = 0;
         resetTranslation();
         await _save();
+        if (error == null) {
+          try {
+            onParagraphComplete?.call(book);
+          } catch (error) {
+            AppLog.instance.record(
+              'sync',
+              'paragraph_callback_failed',
+              fields: {'errorType': error.runtimeType.toString()},
+            );
+          }
+        }
       }
     } finally {
       if (generation == _generation) {
@@ -589,6 +722,7 @@ class ReadingPlayer extends ChangeNotifier {
     if (translator is TranslationCancellation) {
       (translator as TranslationCancellation).cancelPending();
     }
+    _pendingLesson = null;
     _generation++;
     playing = false;
     buffering = false;

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'online_services.dart';
+import 'translation_credentials.dart';
 
 import 'dart:io';
 
@@ -11,8 +12,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class TranslationSettings extends ChangeNotifier {
   static final instance = TranslationSettings();
+  final TranslationCredentials credentials;
+  TranslationSettings({TranslationCredentials? credentials})
+    : credentials = credentials ?? TranslationCredentials();
   bool enabled = false, includeBackground = true;
   String targetLanguage = 'system', provider = 'local';
+  String sourceLanguage = 'auto';
   String localEndpoint = 'http://127.0.0.1:11434', localModel = '';
   String get onlineService =>
       OnlineTranslationService.forEndpoint(onlineEndpoint).id;
@@ -39,7 +44,8 @@ class TranslationSettings extends ChangeNotifier {
       : targetLanguage;
   String get endpoint => provider == 'local' ? localEndpoint : onlineEndpoint;
   String get model => provider == 'local' ? localModel : onlineModel;
-  String get fingerprint => '$provider|$endpoint|$model|$resolvedTarget';
+  String get fingerprint =>
+      '$provider|$endpoint|$model|$resolvedTarget|$sourceLanguage';
   static const secure = FlutterSecureStorage(
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
@@ -52,6 +58,12 @@ class TranslationSettings extends ChangeNotifier {
     includeBackground = p.getBool('translation_background') ?? true;
     final target = p.getString('translation_target') ?? 'system';
     targetLanguage = languages.containsKey(target) ? target : 'system';
+    final source = p.getString('translation_source_language') ?? 'auto';
+    sourceLanguage =
+        source == 'auto' ||
+            (source != 'system' && languages.containsKey(source))
+        ? source
+        : 'auto';
     provider = p.getString('translation_provider') == 'online'
         ? 'online'
         : 'local';
@@ -71,6 +83,7 @@ class TranslationSettings extends ChangeNotifier {
     bool? enabled,
     bool? includeBackground,
     String? targetLanguage,
+    String? sourceLanguage,
     String? provider,
     String? endpoint,
     String? model,
@@ -82,6 +95,12 @@ class TranslationSettings extends ChangeNotifier {
       if (targetLanguage != null && !languages.containsKey(targetLanguage)) {
         throw ArgumentError('Unsupported target language');
       }
+      if (sourceLanguage != null &&
+          sourceLanguage != 'auto' &&
+          (sourceLanguage == 'system' ||
+              !languages.containsKey(sourceLanguage))) {
+        throw ArgumentError('Unsupported source language');
+      }
       final nextProvider = provider ?? this.provider;
       if (!['local', 'online'].contains(nextProvider)) {
         throw ArgumentError('Invalid provider');
@@ -92,6 +111,7 @@ class TranslationSettings extends ChangeNotifier {
           ? !this.includeBackground
           : includeBackground ?? this.includeBackground;
       final nextTarget = targetLanguage ?? this.targetLanguage;
+      final nextSource = sourceLanguage ?? this.sourceLanguage;
       final nextEndpoint =
           endpoint?.trim() ??
           (nextProvider == 'local' ? localEndpoint : onlineEndpoint);
@@ -101,10 +121,7 @@ class TranslationSettings extends ChangeNotifier {
         validateEndpoint(nextEndpoint, local: nextProvider == 'local');
       }
       if (apiKey != null) {
-        await secure.write(
-          key: credentialKey(nextEndpoint),
-          value: apiKey.trim(),
-        );
+        await credentials.save(credentialKey(nextEndpoint), apiKey.trim());
       }
       for (final entry in {
         'translation_enabled': nextEnabled,
@@ -116,6 +133,7 @@ class TranslationSettings extends ChangeNotifier {
       }
       for (final entry in {
         'translation_target': nextTarget,
+        'translation_source_language': nextSource,
         'translation_provider': nextProvider,
         'translation_${nextProvider}_endpoint': nextEndpoint,
         'translation_${nextProvider}_model': nextModel,
@@ -127,6 +145,7 @@ class TranslationSettings extends ChangeNotifier {
       this.enabled = nextEnabled;
       this.includeBackground = nextBackground;
       this.targetLanguage = nextTarget;
+      this.sourceLanguage = nextSource;
       this.provider = nextProvider;
       if (nextProvider == 'local') {
         localEndpoint = nextEndpoint;
@@ -160,11 +179,21 @@ class TranslationSettings extends ChangeNotifier {
     );
   }
 
+  Future<String?> onlineCredential(String endpoint) =>
+      credentials.read(credentialKey(endpoint));
+
   Future<bool> get hasOnlineCredential async =>
-      (await secure.read(key: credentialKey(onlineEndpoint)))?.isNotEmpty ??
-      false;
+      (await onlineCredential(onlineEndpoint))?.isNotEmpty ?? false;
+
+  Future<void> prepareCredential() async {
+    await load();
+    if (provider == 'online' && onlineEndpoint.isNotEmpty) {
+      await onlineCredential(onlineEndpoint);
+    }
+  }
+
   Future<void> clearOnlineCredential() async {
-    await secure.delete(key: credentialKey(onlineEndpoint));
+    await credentials.clear(credentialKey(onlineEndpoint));
     notifyListeners();
   }
 

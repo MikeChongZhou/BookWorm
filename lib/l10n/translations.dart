@@ -1,4 +1,10 @@
 const translations = <String, List<String>>{
+  "原文语言": ["Original language", "Idioma original"],
+  "自动识别": ["Automatic detection", "Detección automática"],
+  "原文立即朗读；首段语言识别不准时可手动指定。": [
+    "The original starts immediately. Select its language if the first paragraph is misidentified.",
+    "El original se lee de inmediato. Selecciona el idioma si el primer párrafo no se identifica bien.",
+  ],
   "诊断日志": ["Diagnostic logs", "Registros de diagnóstico"],
   "导出日志": ["Export logs", "Exportar registros"],
   "正在导出日志": ["Exporting logs", "Exportando registros"],

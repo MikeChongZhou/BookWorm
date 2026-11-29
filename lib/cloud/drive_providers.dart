@@ -5,7 +5,10 @@ import 'dart:io';
 import 'cloud_provider.dart';
 import 'oauth_session.dart';
 
-class OneDriveProvider implements CloudProvider {
+class OneDriveProvider implements CloudProvider, CloudRevisions {
+  final Map<String, String> _revisions = {};
+  @override
+  String? revisionOf(String key) => _revisions[key];
   final OAuthSession session;
   OneDriveProvider(this.session);
   factory OneDriveProvider.production() => OneDriveProvider(
@@ -35,14 +38,25 @@ class OneDriveProvider implements CloudProvider {
   }
 
   @override
-  Future<void> disconnect() => session.disconnect();
+  Future<void> disconnect() async {
+    _revisions.clear();
+    await session.disconnect();
+  }
+
   @override
   Future<List<String>> list() async {
-    Uri? url = path('/children?\$select=name&\$top=200');
+    _revisions.clear();
+    Uri? url = path('/children?\$select=id,name,eTag&\$top=200');
     final keys = <String>[];
     while (url != null) {
       final j = jsonDecode((await session.request('GET', url)).body) as Map;
-      keys.addAll((j['value'] as List).map((v) => v['name'] as String));
+      for (final item in j['value'] as List) {
+        final key = item['name'] as String;
+        keys.add(key);
+        if (item['id'] is String && item['eTag'] is String) {
+          _revisions[key] = '${item['id']}:${item['eTag']}';
+        }
+      }
       final next = j['@odata.nextLink'] as String?;
       url = next == null ? null : Uri.parse(next);
       if (url != null &&
@@ -76,18 +90,39 @@ class OneDriveProvider implements CloudProvider {
 
   @override
   Future<void> write(String key, Uint8List bytes) async {
-    await session.request(
+    final response = await session.request(
       'PUT',
       path(':/${Uri.encodeComponent(key)}:/content'),
       headers: {'Content-Type': 'application/octet-stream'},
       body: bytes,
     );
+    _revisions.remove(key);
+    try {
+      final item = jsonDecode(response.body);
+      if (item['id'] is String && item['eTag'] is String) {
+        _revisions[key] = '${item['id']}:${item['eTag']}';
+      }
+    } catch (_) {
+      /* Unknown version never authorizes a cache hit. */
+    }
   }
 }
 
-class GoogleDriveProvider implements CloudProvider {
+class GoogleDriveProvider implements CloudProvider, CloudRevisions {
+  final Map<String, String> _revisions = {};
+  @override
+  String? revisionOf(String key) => _revisions[key];
+  void _rememberRevision(String key, Map item) {
+    _revisions.remove(key);
+    if (item['id'] is String && item['version'] != null) {
+      _revisions[key] = '${item['id']}:${item['version']}';
+    }
+  }
+
   final OAuthSession session;
   final Map<String, String> _ids = {};
+  final Map<String, int> _written = {};
+  int _writeEpoch = 0;
   bool _listed = false;
   Future<List<String>>? _listing;
   Future<void> _ensureListed() async {
@@ -129,29 +164,50 @@ class GoogleDriveProvider implements CloudProvider {
   @override
   Future<void> disconnect() async {
     _ids.clear();
+    _revisions.clear();
     _listed = false;
     await session.disconnect();
   }
 
   @override
   Future<List<String>> list() async {
-    _ids.clear();
+    final beforeWrites = _writeEpoch;
+    final ids = <String, String>{}, revisions = <String, String>{};
     String? page;
     do {
       final url = Uri.https('www.googleapis.com', '/drive/v3/files', {
         'spaces': 'appDataFolder',
         'q': 'trashed = false',
-        'fields': 'nextPageToken,files(id,name)',
+        'fields': 'nextPageToken,files(id,name,version)',
         'orderBy': 'modifiedTime desc',
         'pageSize': '1000',
         'pageToken': ?page,
       });
       final j = jsonDecode((await session.request('GET', url)).body) as Map;
       for (final f in j['files'] as List) {
-        _ids.putIfAbsent(f['name'] as String, () => f['id'] as String);
+        final key = f['name'] as String;
+        if (!ids.containsKey(key)) {
+          ids[key] = f['id'] as String;
+          if (f['version'] != null) {
+            revisions[key] = '${f['id']}:${f['version']}';
+          }
+        }
       }
       page = j['nextPageToken'] as String?;
     } while (page != null);
+    for (final entry in _written.entries.where((e) => e.value > beforeWrites)) {
+      final id = _ids[entry.key];
+      if (id == null) continue;
+      ids[entry.key] = id;
+      final revision = _revisions[entry.key];
+      if (revision != null) revisions[entry.key] = revision;
+    }
+    _ids
+      ..clear()
+      ..addAll(ids);
+    _revisions
+      ..clear()
+      ..addAll(revisions);
     _listed = true;
     return _ids.keys.toList();
   }
@@ -178,7 +234,7 @@ class GoogleDriveProvider implements CloudProvider {
     final url = Uri.https(
       'www.googleapis.com',
       id == null ? '/upload/drive/v3/files' : '/upload/drive/v3/files/$id',
-      {'uploadType': 'resumable'},
+      {'uploadType': 'resumable', 'fields': 'id,version'},
     );
     final response = await session.request(
       id == null ? 'POST' : 'PATCH',
@@ -211,5 +267,7 @@ class GoogleDriveProvider implements CloudProvider {
     );
     final j = jsonDecode(result.body) as Map;
     if (j['id'] != null) _ids[key] = j['id'] as String;
+    _rememberRevision(key, j);
+    _written[key] = ++_writeEpoch;
   }
 }

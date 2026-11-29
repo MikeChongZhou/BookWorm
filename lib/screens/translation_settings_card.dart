@@ -325,6 +325,28 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                 if (v != null) save(() => settings.update(targetLanguage: v));
               },
             ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              key: ValueKey('translation-source-${settings.sourceLanguage}'),
+              initialValue: settings.sourceLanguage,
+              decoration: InputDecoration(labelText: context.tr('原文语言')),
+              items: [
+                DropdownMenuItem(
+                  value: 'auto',
+                  child: Text(context.tr('自动识别')),
+                ),
+                ...TranslationSettings.languages.entries
+                    .where((e) => e.key != 'system')
+                    .map(
+                      (e) =>
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                    ),
+              ],
+              onChanged: (v) {
+                if (v != null) save(() => settings.update(sourceLanguage: v));
+              },
+            ),
+            Text(context.tr('原文立即朗读；首段语言识别不准时可手动指定。')),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(context.tr('加入背景介绍')),

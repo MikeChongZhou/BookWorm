@@ -176,3 +176,10 @@ Google Drive 新对象写入不再逐个重复全目录查询；同一会话并�
 四端共享代码新增本地轮转诊断日志与设置中导出，翻译请求的安全状态／重试日志、503 有界重试、429 分类、暂停取消后续重试、TTS 语言列表兼容，以及古今同语种翻译指令。Google Drive invalid_grant 改为明确重新授权提示，显式重连可恢复过期的本地 SDK 状态。实际 Mac 导出成功，重新授权后同步成功（上传 0，下载 20）。28 项相关单元检查通过，静态分析无问题；不运行模拟器。
 
 本批源码上传只滚动一次版本：iOS／Android／macOS 1.0.11，Windows 1.0.13。iOS 分发构建号 12，Windows 分发构建号 14；Android 不打包且保留构建号 11，macOS 不重新打包且保留构建号 13。已有 Mac 安装包实际版本仍为 1.0.10（13），不会更名冒充新版。TestFlight 与 Windows 发布结果保存到本地 dist 回执，不把准备状态视为发布成功。
+
+
+## 2026-11-28 background translation and incremental sync release
+
+Shared source includes iOS translation-key migration to a background-readable device-only keychain namespace, concurrent original speech/model requests, a late-response announcement that advances without waiting, cancellation of stale HTTP requests, source-language selection, incremental progress-first synchronization, coalesced paragraph progress uploads and best-effort one-minute new-book polling. Existing cloud data formats remain readable. Google Drive/OneDrive revision metadata supports cache hits; providers without metadata refetch conservatively.
+
+45 targeted checks and static analysis passed before release preparation; no simulator run. iOS/macOS/Android source version rolls once to 1.0.12, Windows to 1.0.14. Distribution builds: iOS 13, macOS 14, Windows 15. Android is not packaged and retains build 11. Runtime lock-screen/network behavior still requires physical-device acceptance. Actual upload and package outcomes are recorded locally in dist, not inferred from preparation.

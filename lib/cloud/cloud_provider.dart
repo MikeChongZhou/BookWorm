@@ -22,3 +22,9 @@ abstract interface class CloudTransferLimits {
   int get transferChunkBytes;
   int get transferWorkers;
 }
+
+/// Stable remote identity + version from the most recent directory snapshot.
+/// Null means "unknown": consumers must fetch conservatively.
+abstract interface class CloudRevisions {
+  String? revisionOf(String key);
+}

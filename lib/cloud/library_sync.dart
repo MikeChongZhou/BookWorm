@@ -9,6 +9,8 @@ import '../models/local_book.dart';
 import '../storage/local_library.dart';
 import '../importing/book_importer.dart';
 import 'cloud_provider.dart';
+import 'progress_sync.dart';
+import 'sync_diagnostics.dart';
 
 class RemotePosition {
   final String bookId, device;
@@ -51,12 +53,103 @@ class LibrarySync {
     bool Function()? yieldRequested,
     LocalBook? Function(String id)? liveBook,
   }) async {
+    final trace = SyncDiagnostics(cloud.name);
+    try {
+      return await _run(
+        MeasuredCloud(cloud, trace),
+        trace,
+        status: status,
+        yieldRequested: yieldRequested,
+        liveBook: liveBook,
+      );
+    } finally {
+      trace.finish();
+    }
+  }
+
+  /// Cheap polling path: one listing, no position uploads and no full local
+  /// book parsing unless the snapshot contains a new immutable manifest.
+  Future<SyncResult> pollNewBooks(
+    CloudProvider cloud, {
+    void Function(String)? status,
+    LocalBook? Function(String id)? liveBook,
+  }) async {
+    final trace = SyncDiagnostics(cloud.name);
+    final measured = MeasuredCloud(cloud, trace, maxWorkers: 2);
+    try {
+      final keys = (await measured.list()).toSet();
+      var found = false;
+      for (final key in keys) {
+        final match = RegExp(r'^book-([a-f0-9]{64})\.manifest$')
+            .firstMatch(key);
+        if (match != null &&
+            !await File('${library.root.path}/${match.group(1)}.json')
+                .exists()) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) return SyncResult();
+      return await _run(
+        measured,
+        trace,
+        status: status,
+        liveBook: liveBook,
+        snapshot: keys,
+        downloadsOnly: true,
+      );
+    } finally {
+      trace.finish();
+    }
+  }
+
+  Future<SyncResult> _run(
+    CloudProvider cloud,
+    SyncDiagnostics trace, {
+    void Function(String)? status,
+    bool Function()? yieldRequested,
+    LocalBook? Function(String id)? liveBook,
+    Set<String>? snapshot,
+    bool downloadsOnly = false,
+  }) async {
     final result = SyncResult();
     status?.call('正在检查私人云文件');
-    final known = (await cloud.list()).toSet();
-    var local = await library.load();
+    final known = snapshot ?? (await cloud.list()).toSet();
+    var local = await trace.measure('library_load', library.load);
+    final progress = ProgressSync(library, deviceId);
+    Future<void> syncProgress(List<LocalBook> books) async {
+      status?.call('正在同步阅读进度');
+      final changed = await trace.measure(
+        'positions',
+        () => progress.sync(
+          cloud,
+          known,
+          books,
+          liveBook: liveBook,
+          yieldRequested: yieldRequested,
+        ),
+      );
+      for (final book in changed) {
+        result.positions.add(
+          RemotePosition(
+            book.id,
+            cloud.name,
+            book.section,
+            book.offset,
+            book.modified,
+            book.audioOffsetMs,
+          ),
+        );
+      }
+    }
+
+    if (!downloadsOnly) await syncProgress(local);
+    if (yieldRequested?.call() == true) {
+      result.deferred = true;
+      return result;
+    }
     // Immutable content chunks are committed by publishing the manifest LAST.
-    for (final book in local) {
+    for (final book in downloadsOnly ? <LocalBook>[] : local) {
       if (yieldRequested?.call() == true) {
         result.deferred = true;
         return result;
@@ -138,20 +231,10 @@ class LibrarySync {
         result.uploaded++;
         status?.call('上传本地文件中，已上传 ${result.uploaded} 个文件');
       }
-      await cloud.write(
-        'position-${book.id}-$deviceId.json',
-        Uint8List.fromList(
-          utf8.encode(
-            jsonEncode({
-              ...((liveBook?.call(book.id) ?? book).position()),
-              'device': deviceId,
-            }),
-          ),
-        ),
-      );
     }
-    // Refresh after uploads so per-device events never share an overwrite-prone global file.
-    final keys = await cloud.list();
+    // One directory snapshot per full sync. Newly published immutable objects
+    // are added to known above; other devices' later writes join the next sync.
+    final keys = known.toList();
     final localIds = local.map((b) => b.id).toSet();
     for (final key in keys.where(
       (k) => RegExp(r'^book-[a-f0-9]{64}\.manifest$').hasMatch(k),
@@ -178,78 +261,24 @@ class LibrarySync {
         result.downloaded,
         status,
         yieldRequested,
+        trace,
       );
       if (downloaded == null) {
         result.deferred = true;
         return result;
       }
       final (book, source, staging) = downloaded;
-      await library.install(book, source);
+      await trace.measure('local_install', () => library.install(book, source));
       await staging.delete(recursive: true);
       localIds.add(id);
       result.downloaded++;
       status?.call('下载本地文件中，已下载 ${result.downloaded} 个文件');
     }
-    local = await library.load();
-    status?.call('正在同步阅读进度');
-    final map = {for (final b in local) b.id: b};
-    for (final key in keys.where(
-      (k) => RegExp(r'^position-[a-f0-9]{64}-[a-f0-9]+\.json$').hasMatch(k),
-    )) {
-      if (key.endsWith('-$deviceId.json')) continue;
-      if (yieldRequested?.call() == true) {
-        result.deferred = true;
-        return result;
-      }
-      final p = Map<String, dynamic>.from(
-        jsonDecode(utf8.decode(await cloud.read(key))),
-      );
-      final b = map[p['id']];
-      if (b == null || liveBook?.call(b.id) != null) continue;
-      final section = p['section'] as int, offset = p['offset'] as int;
-      if (section < 0 ||
-          section >= b.sections.length ||
-          offset < 0 ||
-          offset > b.sections[section].text.length) {
-        continue;
-      }
-      final audioOffset = (p['audioOffsetMs'] as int? ?? 0).clamp(
-        0,
-        24 * 60 * 60 * 1000,
-      );
-      if (isAhead(section, offset, audioOffset, b)) {
-        b.locate(section, offset);
-        b.audioOffsetMs = audioOffset;
-        result.positions.add(
-          RemotePosition(
-            b.id,
-            p['device'] as String,
-            section,
-            offset,
-            p['modified'] as int,
-            audioOffset,
-          ),
-        );
-      }
-    }
-    for (final b in map.values) {
-      if (!result.positions.any((p) => p.bookId == b.id)) continue;
-      if (yieldRequested?.call() == true) {
-        result.deferred = true;
-        return result;
-      }
-      // Recheck after asynchronous cloud reads: the reader may have opened it.
-      if (liveBook?.call(b.id) != null) continue;
-      final saved = await library.saveRemotePosition(
-        b,
-        isActive: () => liveBook?.call(b.id) != null,
-      );
-      if (!saved) continue;
-      await cloud.write(
-        'position-${b.id}-$deviceId.json',
-        Uint8List.fromList(
-          utf8.encode(jsonEncode({...b.position(), 'device': deviceId})),
-        ),
+    if (result.downloaded > 0) {
+      final previousIds = local.map((book) => book.id).toSet();
+      local = await trace.measure('library_load', library.load);
+      await syncProgress(
+        local.where((book) => !previousIds.contains(book.id)).toList(),
       );
     }
     return result;
@@ -261,6 +290,7 @@ class LibrarySync {
     int completed,
     void Function(String)? status,
     bool Function()? yieldRequested,
+    SyncDiagnostics trace,
   ) async {
     final id = manifest['id'] as String;
     final schema = manifest['schema'] as int? ?? 1;
@@ -361,9 +391,9 @@ class LibrarySync {
         throw const CloudFailure('书籍原件校验失败');
       }
       status?.call('正在解析已下载书籍');
-      final parsed = await BookImporter().parse(
-        'book.${manifest['format']}',
-        source,
+      final parsed = await trace.measure(
+        'book_parse',
+        () => BookImporter().parse('book.${manifest['format']}', source),
       );
       book = LocalBook.fromJson(
         parsed.toJson()

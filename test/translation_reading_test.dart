@@ -35,6 +35,29 @@ class LessonTranslator implements ParagraphTranslator {
   }
 }
 
+class PendingTranslator
+    implements ParagraphTranslator, TranslationCancellation {
+  int cancellations = 0;
+  @override
+  void cancelPending() {
+    cancellations++;
+  }
+
+  final requests = <Completer<ParagraphLesson>>[];
+  @override
+  Future<ParagraphLesson> translate({
+    required String original,
+    required String targetLanguage,
+    required String bookTitle,
+    required String chapterTitle,
+    required bool includeBackground,
+  }) {
+    final pending = Completer<ParagraphLesson>();
+    requests.add(pending);
+    return pending.future;
+  }
+}
+
 class LessonSpeech implements SpeechEngine, SpeechLanguage, SpeechTiming {
   final spoken = <String>[], languages = <String>[];
   final starts = <Duration>[];
@@ -512,6 +535,164 @@ void main() {
     s.dispose();
     client.close();
   });
+  test('original starts before translation resolves; ready translation waits for original', () async {
+    final s = TranslationSettings();
+    await s.update(
+      enabled: true,
+      targetLanguage: 'zh',
+      includeBackground: false,
+    );
+    final speech = LessonSpeech(),
+        translator = PendingTranslator(),
+        source = book();
+    final p = ReadingPlayer(
+      source,
+      speech,
+      () async {},
+      translationSettings: s,
+      translator: translator,
+    );
+    addTearDown(p.dispose);
+    addTearDown(s.dispose);
+    final play = p.play();
+    await waitFor(
+      () => speech.spoken.isNotEmpty && translator.requests.isNotEmpty,
+    );
+    expect(speech.spoken, ['Hello.']);
+    translator.requests.single.complete(
+      const ParagraphLesson(translation: '你好。', sourceLanguage: 'en'),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(speech.spoken, ['Hello.']);
+    speech.complete();
+    await waitFor(() => speech.spoken.length == 2);
+    expect(speech.spoken.last, '你好。');
+    expect(source.offset, 0);
+    speech.complete();
+    await waitFor(() => speech.spoken.length == 3);
+    speech.complete();
+    await play;
+    expect(source.offset, 6);
+  });
+
+  test('manual original language persists and starts without model language detection', () async {
+    final s = TranslationSettings();
+    await s.update(enabled: true, sourceLanguage: 'fr');
+    final reloaded = TranslationSettings();
+    await reloaded.load();
+    expect(reloaded.sourceLanguage, 'fr');
+    final speech = LessonSpeech(), translator = PendingTranslator();
+    final p = ReadingPlayer(
+      book(),
+      speech,
+      () async {},
+      translationSettings: s,
+      translator: translator,
+    );
+    addTearDown(p.dispose);
+    addTearDown(s.dispose);
+    addTearDown(reloaded.dispose);
+    final play = p.play();
+    await waitFor(() => speech.spoken.isNotEmpty);
+    expect(speech.languages.first, 'fr');
+    await p.pause();
+    translator.requests.single.complete(
+      const ParagraphLesson(translation: 'stale', sourceLanguage: 'en'),
+    );
+    await play;
+    expect(speech.spoken, ['Hello.']);
+  });
+
+  test('late translation is announced and discarded; next paragraph starts without waiting', () async {
+    final s = TranslationSettings();
+    await s.update(
+      enabled: true,
+      targetLanguage: 'zh',
+      includeBackground: false,
+    );
+    final speech = LessonSpeech(),
+        translator = PendingTranslator(),
+        source = book();
+    source.sections[0] = const BookSection('Chapter', 'Hello.\nNext.');
+    final p = ReadingPlayer(
+      source,
+      speech,
+      () async {},
+      translationSettings: s,
+      translator: translator,
+    );
+    final checkpoints = <int>[];
+    p.onParagraphComplete = (book) => checkpoints.add(book.offset);
+    addTearDown(p.dispose);
+    addTearDown(s.dispose);
+    final play = p.play();
+    await waitFor(() => speech.spoken.isNotEmpty);
+    speech.complete();
+    await waitFor(() => speech.spoken.length == 2);
+    expect(speech.spoken.last, '本次翻译未及时获得 AI 响应');
+    expect(source.offset, 0);
+    expect(translator.cancellations, 1);
+    translator.requests.first.complete(
+      const ParagraphLesson(translation: '过期译文', sourceLanguage: 'en'),
+    );
+    await Future<void>.delayed(Duration.zero);
+    speech.complete();
+    await waitFor(() => speech.spoken.length == 3);
+    expect(speech.spoken.last, 'Next.');
+    expect(checkpoints, [7]);
+    translator.requests.last.complete(
+      const ParagraphLesson(translation: '下一段译文', sourceLanguage: 'en'),
+    );
+    await Future<void>.delayed(Duration.zero);
+    speech.complete();
+    await waitFor(() => speech.spoken.length == 4);
+    expect(speech.spoken.last, '下一段译文');
+    speech.complete();
+    await waitFor(() => speech.spoken.length == 5);
+    speech.complete();
+    await play;
+    expect(speech.spoken, isNot(contains('过期译文')));
+    expect(source.offset, 12);
+    expect(checkpoints, [7, 12]);
+    expect(p.error, isNull);
+  });
+
+  test('early model failure does not stop the original; pause discards stale result', () async {
+    final s = TranslationSettings();
+    await s.update(enabled: true, targetLanguage: 'zh');
+    final speech = LessonSpeech(), translator = PendingTranslator();
+    final p = ReadingPlayer(
+      book(),
+      speech,
+      () async {},
+      translationSettings: s,
+      translator: translator,
+    );
+    addTearDown(p.dispose);
+    addTearDown(s.dispose);
+    final first = p.play();
+    await waitFor(() => speech.spoken.isNotEmpty);
+    translator.requests.first.completeError(StateError('early failure'));
+    await Future<void>.delayed(Duration.zero);
+    expect(p.playing, isTrue);
+    expect(p.error, isNull);
+    speech.complete();
+    await first;
+    expect(p.error, contains('early failure'));
+    final retry = p.play();
+    await waitFor(() => translator.requests.length == 2);
+    await p.pause();
+    translator.requests.last.complete(
+      const ParagraphLesson(
+        translation: 'stale translation',
+        sourceLanguage: 'en',
+      ),
+    );
+    await retry;
+    expect(speech.spoken, isNot(contains('stale translation')));
+    expect(p.book.offset, 0);
+  });
+
   test('model errors stop translated playback without marking source paragraph complete', () async {
     final s = TranslationSettings();
     await s.update(
@@ -519,7 +700,7 @@ void main() {
       endpoint: 'http://127.0.0.1:11434',
       model: 'test',
     );
-    final client = MockClient((_) async => http.Response('failed', 500));
+    final client = MockClient((_) async => http.Response('failed', 400));
     final source = book();
     final p = ReadingPlayer(
       source,
@@ -528,8 +709,13 @@ void main() {
       translationSettings: s,
       translator: ConfiguredParagraphTranslator(s, client: client),
     );
-    await p.play();
-    expect(p.error, contains('HTTP 500'));
+    final play = p.play();
+    final speech = p.engine as LessonSpeech;
+    await waitFor(() => speech.spoken.isNotEmpty);
+    await Future<void>.delayed(Duration.zero);
+    speech.complete();
+    await play;
+    expect(p.error, contains('HTTP 400'));
     expect(source.offset, 0);
     expect(p.playing, isFalse);
     p.dispose();

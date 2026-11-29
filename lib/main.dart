@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'diagnostics/app_log.dart';
+import 'translation/translation_settings.dart';
 import 'cloud/cloud_error.dart';
 
 import 'cloud/native_icloud_provider.dart';
@@ -29,6 +30,9 @@ import 'cloud/cloud_provider.dart';
 import 'cloud/drive_providers.dart';
 import 'cloud/icloud_provider.dart';
 import 'cloud/library_sync.dart';
+import 'cloud/progress_sync.dart';
+import 'cloud/progress_upload_queue.dart';
+import 'cloud/sync_diagnostics.dart';
 import 'screens/reader_screen.dart';
 import 'screens/about_screen.dart';
 import 'audio/book_audio_handler.dart';
@@ -64,6 +68,10 @@ Future<void> main() async {
       'version': info.version,
       'build': info.buildNumber,
     },
+  );
+  // Best effort foreground migration/preload; missing credentials never block startup.
+  unawaited(
+    TranslationSettings.instance.prepareCredential().catchError((Object _) {}),
   );
   await BookAudioHandler.initialize();
   LicenseRegistry.addLicense(() async* {
@@ -345,6 +353,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   SharedPreferences? prefs;
   String device = '';
   Timer? autoSync;
+  Timer? bookPollTimer;
   final catalog = BookCatalog();
   late final providers =
       widget.cloudProviders ??
@@ -357,6 +366,28 @@ class _LibraryScreenState extends State<LibraryScreen>
         GoogleDriveProvider.production(),
       ];
   CloudProvider? active;
+  late final paragraphUploads = ProgressUploadQueue((snapshot) async {
+    final cloud = active, library = store;
+    if (cloud == null || library == null) {
+      throw const CloudFailure('Cloud unavailable');
+    }
+    final trace = SyncDiagnostics(cloud.name);
+    try {
+      final uploaded = await ProgressSync(
+        library,
+        device,
+      ).push(MeasuredCloud(cloud, trace), snapshot);
+      AppLog.instance.record(
+        'sync',
+        uploaded
+            ? 'paragraph_progress_uploaded'
+            : 'paragraph_progress_unchanged',
+        fields: {'provider': cloud.name},
+      );
+    } finally {
+      trace.finish();
+    }
+  });
   @override
   void initState() {
     super.initState();
@@ -366,6 +397,9 @@ class _LibraryScreenState extends State<LibraryScreen>
       if (call.method == 'showSettings') unawaited(openSettings());
     });
     unawaited(load());
+    bookPollTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(pollCloudBooks());
+    });
     autoSync = Timer.periodic(const Duration(hours: 1), (_) {
       unawaited(dailySync());
       unawaited(catalog.refreshDaily());
@@ -376,6 +410,8 @@ class _LibraryScreenState extends State<LibraryScreen>
   void dispose() {
     appMenu.setMethodCallHandler(null);
     autoSync?.cancel();
+    bookPollTimer?.cancel();
+    paragraphUploads.close();
     catalog.dispose();
     revision.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -384,6 +420,19 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    AppLog.instance.record(
+      'app',
+      'lifecycle',
+      fields: {'appState': state.name},
+    );
+    if (state == AppLifecycleState.resumed) {
+      paragraphUploads.retry();
+      unawaited(
+        TranslationSettings.instance.prepareCredential().catchError(
+          (Object _) {},
+        ),
+      );
+    }
     if (state == AppLifecycleState.resumed && active != null && !busy) {
       unawaited(dailySync());
     }
@@ -507,6 +556,11 @@ class _LibraryScreenState extends State<LibraryScreen>
             listen: listen,
             autoPlay: listen && autoPlay,
             persist: () => store!.save(book),
+            onParagraphComplete: (completed) {
+              if (mounted && active != null) {
+                paragraphUploads.submit(completed.position());
+              }
+            },
           ),
         ),
       );
@@ -520,6 +574,44 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
     if (catalog.deferred && !consuming) unawaited(catalog.refreshDaily());
     if (active != null) unawaited(dailySync());
+  }
+
+  Future<void> pollCloudBooks() async {
+    final cloud = active, library = store;
+    if (cloud == null || library == null || busy || syncing || !mounted) return;
+    update(() => syncing = true);
+    try {
+      final result = await LibrarySync(library, device).pollNewBooks(
+        cloud,
+        liveBook: liveBook,
+        status: (value) {
+          if (mounted) update(() => status = t(value));
+        },
+      );
+      if (result.downloaded > 0) {
+        await refresh();
+        if (mounted) {
+          update(
+            () => status = t('同步完成：已上传 0 个文件，已下载 ${result.downloaded} 个文件'),
+          );
+        }
+      }
+    } catch (error) {
+      AppLog.instance.record(
+        'sync',
+        'book_poll_failed',
+        fields: {
+          'provider': cloud.name,
+          'reason': cloudFailureReason(error),
+          'errorType': error.runtimeType.toString(),
+        },
+      );
+      if (mounted && requiresCloudSignIn(error)) {
+        update(() => status = t('私人云授权已失效，请在设置中的私人云重新授权；本机书籍已保留'));
+      }
+    } finally {
+      if (mounted) update(() => syncing = false);
+    }
   }
 
   Future<void> dailySync() async {

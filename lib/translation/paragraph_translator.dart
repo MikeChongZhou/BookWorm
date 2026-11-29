@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io' show HttpDate;
 import 'dart:math' show Random;
@@ -13,6 +14,7 @@ import '../diagnostics/app_log.dart';
 class ConfiguredParagraphTranslator
     implements ParagraphTranslator, TranslationCancellation {
   int _requestGeneration = 0;
+  Completer<void>? _abort;
   static int _logSequence = 0;
 
   // Never log URLs, headers, credentials, provider messages or book content.
@@ -34,6 +36,7 @@ class ConfiguredParagraphTranslator
   @override
   void cancelPending() {
     _requestGeneration++;
+    if (_abort?.isCompleted == false) _abort!.complete();
   }
 
   final TranslationSettings settings;
@@ -51,6 +54,8 @@ class ConfiguredParagraphTranslator
     final id = ++_logSequence;
     final elapsed = Stopwatch()..start();
     final generation = _requestGeneration;
+    final abort = Completer<void>();
+    _abort = abort;
     await settings.load();
     final local = settings.provider == 'local';
     final base = TranslationSettings.validateEndpoint(
@@ -87,9 +92,7 @@ class ConfiguredParagraphTranslator
     ];
     final key = local
         ? null
-        : await TranslationSettings.secure.read(
-            key: TranslationSettings.credentialKey(settings.endpoint),
-          );
+        : await settings.onlineCredential(settings.endpoint);
     final transport = client ?? http.Client();
     try {
       final payload = jsonEncode({
@@ -115,13 +118,15 @@ class ConfiguredParagraphTranslator
           throw StateError('翻译请求已取消');
         }
         _log(id, 'attempt=${attempt + 1} sending');
-        final request = http.Request('POST', url)
-          ..followRedirects = false
-          ..headers.addAll({
-            'Content-Type': 'application/json',
-            if (key != null && key.isNotEmpty) 'Authorization': 'Bearer $key',
-          })
-          ..body = payload;
+        final request =
+            http.AbortableRequest('POST', url, abortTrigger: abort.future)
+              ..followRedirects = false
+              ..headers.addAll({
+                'Content-Type': 'application/json',
+                if (key != null && key.isNotEmpty)
+                  'Authorization': 'Bearer $key',
+              })
+              ..body = payload;
         final response = await transport
             .send(request)
             .timeout(const Duration(minutes: 2));
@@ -263,6 +268,9 @@ class ConfiguredParagraphTranslator
         'failed type=FormatException elapsedMs=${elapsed.elapsedMilliseconds}',
       );
       throw StateError('翻译服务返回的 JSON 格式无效，请使用支持 JSON 输出的模型');
+    } on http.RequestAbortedException {
+      _log(id, 'cancelled elapsedMs=${elapsed.elapsedMilliseconds}');
+      throw StateError('Translation request cancelled');
     } on http.ClientException {
       _log(
         id,
@@ -276,6 +284,7 @@ class ConfiguredParagraphTranslator
       );
       rethrow;
     } finally {
+      if (identical(_abort, abort)) _abort = null;
       if (client == null) transport.close();
     }
   }
