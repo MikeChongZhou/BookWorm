@@ -14,10 +14,19 @@ import '../importing/book_importer.dart';
 import '../models/local_book.dart';
 import '../storage/local_library.dart';
 import 'custom_sources.dart';
+import 'public_catalog_policy.dart';
 
 class CatalogBook {
   final String id, title, author, source, pageUrl;
-  final String format;
+  final String format, description;
+  final List<String> subjects;
+  bool get allowed => PublicCatalogPolicy.allows(
+    title: title,
+    id: id,
+    url: pageUrl,
+    description: description,
+    subjects: subjects,
+  );
   const CatalogBook({
     required this.id,
     required this.title,
@@ -25,6 +34,8 @@ class CatalogBook {
     required this.source,
     required this.pageUrl,
     this.format = 'epub',
+    this.description = '',
+    this.subjects = const [],
   });
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -33,6 +44,8 @@ class CatalogBook {
     'source': source,
     'pageUrl': pageUrl,
     'format': format,
+    'description': description,
+    'subjects': subjects,
   };
   factory CatalogBook.fromJson(Map<String, dynamic> j) => CatalogBook(
     id: j['id'],
@@ -41,6 +54,8 @@ class CatalogBook {
     source: j['source'],
     pageUrl: j['pageUrl'],
     format: j['format'] ?? 'epub',
+    description: j['description'] as String? ?? '',
+    subjects: (j['subjects'] as List? ?? []).whereType<String>().toList(),
   );
 }
 
@@ -58,7 +73,12 @@ class BookCatalog extends ChangeNotifier {
   static const wenshuoge =
       'https://raw.githubusercontent.com/zhpelo/wenshuoge/main/文硕阁公版书目录.csv';
   static const standard = 'https://standardebooks.org/ebooks';
-  List<CatalogBook> books = [];
+  List<CatalogBook> _books = const [];
+  List<CatalogBook> get books => _books;
+  set books(List<CatalogBook> value) {
+    _books = List.unmodifiable(value.where((book) => book.allowed));
+  }
+
   List<String> customSources = [];
   int _sourceRevision = 0;
   Future<List<CatalogBook>> scanSource(String url) async {
@@ -102,7 +122,7 @@ class BookCatalog extends ChangeNotifier {
         '未识别可下载书籍：支持 OPDS 和含 EPUB／PDF／TXT 链接的静态网站；不支持需要登录或 JavaScript 的页面',
       );
     }
-    return found.values.toList();
+    return found.values.where((book) => book.allowed).toList();
   }
 
   Future<void> addSource(String url, List<CatalogBook> preview) async {
@@ -124,7 +144,7 @@ class BookCatalog extends ChangeNotifier {
   Future<void> removeSource(String url) async {
     _sourceRevision++;
     customSources.remove(url);
-    books.removeWhere((b) => b.source == url);
+    books = books.where((b) => b.source != url).toList();
     await (await SharedPreferences.getInstance()).setStringList(
       'custom_book_sources',
       customSources,
@@ -134,6 +154,7 @@ class BookCatalog extends ChangeNotifier {
   }
 
   Future<void> _saveCatalog() async {
+    books = books;
     final folder = await directory();
     await folder.create(recursive: true);
     await File('${folder.path}/catalog.json')
@@ -161,7 +182,11 @@ class BookCatalog extends ChangeNotifier {
     try {
       final file = File('${folder.path}/catalog.json');
       if (await file.exists()) {
-        books = await compute(decodeCatalog, await file.readAsString());
+        final raw = await file.readAsString();
+        books = await compute(decodeCatalog, raw);
+        // Rewrite legacy caches so blocked rows are removed even while offline.
+        final sanitized = await compute(encodeCatalog, books);
+        if (sanitized != raw) await file.writeAsString(sanitized);
       }
     } catch (_) {
       error = '书库缓存暂不可用，将尝试更新';
@@ -170,6 +195,15 @@ class BookCatalog extends ChangeNotifier {
     customSources = prefs.getStringList('custom_book_sources') ?? [];
     updated = DateTime.tryParse(prefs.getString('catalog_updated') ?? '');
     completed.addAll(prefs.getStringList('catalog_downloaded') ?? []);
+    if (prefs.getInt('public_catalog_policy_version') !=
+        PublicCatalogPolicy.version) {
+      // Fetch fresh classification metadata even if today's old scan completed.
+      await prefs.remove('catalog_scan_day');
+      await prefs.setInt(
+        'public_catalog_policy_version',
+        PublicCatalogPolicy.version,
+      );
+    }
     loaded = true;
     _notify();
   }
@@ -341,6 +375,12 @@ class BookCatalog extends ChangeNotifier {
     LocalLibrary library,
     void Function(LocalBook) imported,
   ) async {
+    if (!item.allowed) {
+      books = books.where((book) => book.id != item.id).toList();
+      downloadStates[item.id] = '此书不在公共书库提供范围内';
+      _notify();
+      return;
+    }
     if (disposed || _downloading.contains(item.id)) return;
     // One transfer at a time bounds bandwidth and memory while reading/listening.
     if (_downloading.isNotEmpty) {
@@ -475,6 +515,9 @@ class BookCatalog extends ChangeNotifier {
           ? item.format
           : 'epub';
       final book = await BookImporter().parse('${item.title}.$extension', data);
+      if (!PublicCatalogPolicy.allows(title: book.title)) {
+        throw const FormatException('此书不在公共书库提供范围内');
+      }
       final existing = (await library.load())
           .where((b) => b.id == book.id)
           .firstOrNull;
@@ -566,9 +609,11 @@ String standardRefreshUrl((String, String) input) {
 List<dynamic> decodeJsonList(String text) => jsonDecode(text) as List;
 List<CatalogBook> decodeCatalog(String text) => (jsonDecode(text) as List)
     .map((j) => CatalogBook.fromJson(Map<String, dynamic>.from(j)))
+    .where((book) => book.allowed)
     .toList();
-String encodeCatalog(List<CatalogBook> books) =>
-    jsonEncode(books.map((b) => b.toJson()).toList());
+String encodeCatalog(List<CatalogBook> books) => jsonEncode(
+  books.where((book) => book.allowed).map((b) => b.toJson()).toList(),
+);
 
 /// RFC 4180 CSV, including quoted newlines, commas and escaped quotes.
 List<CatalogBook> parseWenshuoge(String csv) {
@@ -588,6 +633,7 @@ List<CatalogBook> parseWenshuoge(String csv) {
           id: 'wenshuoge:$id',
           title: row[1].trim(),
           author: row[3].trim(),
+          description: [row[2], if (row.length > 5) row[5]].join('\n'),
           source: '文硕阁',
           pageUrl:
               'https://github.com/zhpelo/wenshuoge/tree/main/ebookfiles/$id',
@@ -600,11 +646,16 @@ List<CatalogBook> parseWenshuoge(String csv) {
   for (var i = 0; i < csv.length; i++) {
     final c = csv[i];
     if (c == '"') {
-      if (quoted && i + 1 < csv.length && csv[i + 1] == '"') {
+      if (!quoted && field.isEmpty) {
+        quoted = true;
+      } else if (quoted && i + 1 < csv.length && csv[i + 1] == '"') {
         field.write('"');
         i++;
+      } else if (quoted) {
+        quoted = false;
       } else {
-        quoted = !quoted;
+        // Upstream also has unquoted fields with literal quotation marks.
+        field.write(c);
       }
     } else if (c == ',' && !quoted) {
       row.add(field.toString());
@@ -617,7 +668,7 @@ List<CatalogBook> parseWenshuoge(String csv) {
     }
   }
   if (field.isNotEmpty || row.isNotEmpty) finishRow();
-  return result;
+  return result.where((book) => book.allowed).toList();
 }
 
 (List<CatalogBook>, String?) parseStandardPage((String, String) input) {
@@ -656,6 +707,15 @@ List<CatalogBook> parseWenshuoge(String csv) {
           id: 'standard:$path',
           title: title,
           author: author,
+          subjects: entry.descendants
+              .whereType<XmlElement>()
+              .where(
+                (e) =>
+                    e.name.local == 'a' &&
+                    (e.getAttribute('href') ?? '').contains('/subjects/'),
+              )
+              .map((e) => e.innerText.trim())
+              .toList(),
           source: 'Standard Ebooks',
           pageUrl: base.resolve(path).toString(),
         ),
@@ -672,7 +732,7 @@ List<CatalogBook> parseWenshuoge(String csv) {
       (uri.host != 'standardebooks.org' || uri.path != '/ebooks')) {
     throw const FormatException('目录分页地址无效');
   }
-  return (result, uri?.toString());
+  return (result.where((book) => book.allowed).toList(), uri?.toString());
 }
 
 String standardDownloadUrl((String, String) input) {

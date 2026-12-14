@@ -56,7 +56,7 @@ void main() {
       expect(find.text('Private cloud'), findsNothing);
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
-      expect(find.text('Follow system'), findsOneWidget);
+      expect(find.text('Follow system'), findsWidgets);
       await tester.tap(find.byType(DropdownButtonFormField<String>).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('简体中文').last);

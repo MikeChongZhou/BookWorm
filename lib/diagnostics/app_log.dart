@@ -16,6 +16,23 @@ class AppLog {
   int _pending = 0, _dropped = 0;
   bool failed = false;
   static const allowedFields = {
+    'bookRef',
+    'chapterIndex',
+    'paragraphIndex',
+    'startOffset',
+    'endOffset',
+    'sourceChars',
+    'inputChars',
+    'inputBytes',
+    'generatedTokens',
+    'lastTokenAt',
+    'tokenMetricsAvailable',
+    'cancelSource',
+    'cpuPercent',
+    'sleepMs',
+    'activeMs',
+    'locked',
+    'thermalState',
     'requests',
     'bytes',
     'nativeCode',

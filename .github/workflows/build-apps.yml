@@ -27,7 +27,8 @@ jobs:
         run: flutter build windows --debug
       - if: matrix.target == 'macos'
         run: |
-          flutter build macos --debug --config-only
+          python3 scripts/prepare_macos_runtime.py
+          flutter build macos --debug --config-only --no-pub
           cd macos && pod install && cd ..
           xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Debug -derivedDataPath build/macos CODE_SIGNING_ALLOWED=NO build
       - uses: actions/upload-artifact@v4

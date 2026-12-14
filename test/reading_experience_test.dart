@@ -174,6 +174,14 @@ void main() {
       ReaderApp(library: FakeLibrary(book), cloudProviders: [cloud]),
     );
     await tester.pumpAndSettle();
+    // Background sync includes real async cache I/O; it no longer holds a UI
+    // loading animation, so settling frames alone does not await completion.
+    await tester.runAsync(() async {
+      for (var i = 0; i < 100 && book.offset != 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await tester.pump();
     expect(find.byType(AlertDialog), findsNothing);
     expect(book.offset, 5);
     expect(find.text('检查其他设备进度'), findsNothing);

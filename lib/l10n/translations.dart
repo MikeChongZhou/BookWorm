@@ -1,4 +1,165 @@
 const translations = <String, List<String>>{
+  "译文会先保存，再开始播放；实际耗时取决于段落长度和设备。": [
+    "Translations are saved before playback starts. Time depends on paragraph length and your device.",
+    "Las traducciones se guardan antes de reproducir. El tiempo depende del texto y del dispositivo.",
+  ],
+  "正在准备下一段离线翻译": [
+    "Preparing the next offline translation",
+    "Preparando la siguiente traducción sin conexión",
+  ],
+  "正在准备离线翻译，约需 60 秒": [
+    "Preparing offline translations, about 60 seconds",
+    "Preparando traducciones sin conexión, unos 60 segundos",
+  ],
+  "加载模型": ["Load model", "Cargar modelo"],
+  "离线模型运行失败，请释放内存、选择更小模型或切换服务": [
+    "Offline inference failed. Free memory, choose a smaller model or switch services.",
+    "Falló el modelo. Libera memoria, elige un modelo menor o cambia de servicio.",
+  ],
+  "离线翻译生成超时": [
+    "Offline translation timed out",
+    "La traducción agotó el tiempo",
+  ],
+  "离线翻译已取消": ["Offline translation cancelled", "Traducción cancelada"],
+  "离线模型未返回有效译文，请重试或更换模型": [
+    "The offline model returned an invalid translation. Retry or change models.",
+    "El modelo devolvió una traducción inválida. Reintenta o cambia de modelo.",
+  ],
+  "模型下载失败，请检查网络和剩余存储空间后重试": [
+    "Model download failed. Check your connection and free storage, then retry.",
+    "Falló la descarga. Comprueba la conexión y el espacio libre.",
+  ],
+  "模型校验失败，请重新下载": [
+    "Model verification failed. Download again.",
+    "Falló la verificación. Vuelve a descargar el modelo.",
+  ],
+  "下载已取消，可稍后继续": [
+    "Download cancelled; you can resume later",
+    "Descarga cancelada; puedes reanudarla después",
+  ],
+  "释放模型内存": ["Release model memory", "Liberar memoria del modelo"],
+  "离线模型将在需要翻译时加载": [
+    "The offline model loads when translation is needed",
+    "El modelo se carga cuando se necesita traducir",
+  ],
+  "离线翻译模型已就绪": [
+    "Offline translation model ready",
+    "Modelo de traducción listo",
+  ],
+  "正在本机生成翻译": [
+    "Generating translation on this device",
+    "Generando traducción en el dispositivo",
+  ],
+  "正在加载离线翻译模型，首次加载可能较慢": [
+    "Loading offline translation model; the first load may take time",
+    "Cargando el modelo; la primera carga puede tardar",
+  ],
+  "未下载": ["Not downloaded", "Sin descargar"],
+  "已下载": ["Downloaded", "Descargado"],
+  "正在下载模型": ["Downloading model", "Descargando modelo"],
+  "正在校验模型": ["Verifying model", "Verificando modelo"],
+  "小模型占用更少内存，但翻译和背景介绍质量可能下降。4B 占用更多内存，可能发热或因内存不足退出。背景介绍仅供参考。": [
+    "Smaller models use less memory, but translation and background quality may be lower. 4B may cause heat or memory-related termination. Generated background is a reading aid.",
+    "Los modelos pequeños usan menos memoria, pero pueden reducir la calidad. 4B puede causar calor o cierres por falta de memoria. El contexto generado es orientativo.",
+  ],
+  "下载后直接在手机运行，无需网络、API 密钥或电脑。模型不随书籍同步。": [
+    "Runs on your phone after download, without a network, API key or computer. Models are not synced with books.",
+    "Se ejecuta en el teléfono tras descargarlo, sin red, clave API ni ordenador. Los modelos no se sincronizan con los libros.",
+  ],
+  "无法切换离线模型": ["Cannot switch offline models", "No se puede cambiar el modelo"],
+  "无法删除模型，请稍后重试": [
+    "Cannot delete the model. Try again later.",
+    "No se puede eliminar el modelo. Inténtalo más tarde.",
+  ],
+  "模型下载失败，请重试": [
+    "Model download failed. Try again.",
+    "Falló la descarga del modelo. Inténtalo de nuevo.",
+  ],
+  "只删除模型，保留书籍、翻译文件及阅读进度。": [
+    "Only the model is deleted. Books, translations and reading progress are kept.",
+    "Solo se elimina el modelo. Se conservan los libros, las traducciones y el progreso.",
+  ],
+  "建议使用 Wi-Fi，并预留足够存储空间。下载中断后可继续；校验完成后才能使用。": [
+    "Use Wi-Fi and leave enough storage space. Interrupted downloads can resume; models become available after verification.",
+    "Usa Wi-Fi y deja espacio suficiente. Las descargas interrumpidas pueden reanudarse; el modelo estará disponible tras verificarlo.",
+  ],
+  "无法读取离线模型目录": [
+    "Cannot read the offline model directory",
+    "No se puede leer el directorio de modelos",
+  ],
+  "删除模型": ["Delete model", "Eliminar modelo"],
+  "下载模型": ["Download model", "Descargar modelo"],
+  "设备离线翻译目前仅支持 iPhone 和 Android": [
+    "On-device translation currently supports iPhone and Android",
+    "La traducción en el dispositivo admite iPhone y Android",
+  ],
+  "电脑或局域网模型（Ollama）": [
+    "Computer or LAN model (Ollama)",
+    "Modelo en ordenador o red local (Ollama)",
+  ],
+  "设备离线模型": [
+    "On-device offline models",
+    "Modelos sin conexión en el dispositivo",
+  ],
+  "正在读取声音": ["Loading voices", "Cargando voces"],
+  "正在上传翻译文件": ["Uploading translations", "Subiendo traducciones"],
+  "翻译文件已同步": ["Translations synced", "Traducciones sincronizadas"],
+  "选择具体声音": ["Choose voice", "Elegir voz"],
+  "此书不在公共书库提供范围内": [
+    "This book is not offered in the public catalog",
+    "Este libro no se ofrece en el catálogo público",
+  ],
+  "系统语音使用设备已安装的音色。Melo 约 167 MB，Kokoro 约 147 MB，ZipVoice 含配套文件约 170 MB，安装后均可离线听书。":
+      [
+        "System TTS uses installed voices. Melo downloads about 167 MB, Kokoro 147 MB, and ZipVoice with its support files 170 MB. All work offline after setup.",
+        "La voz del sistema usa voces instaladas. Melo descarga unos 167 MB, Kokoro 147 MB y ZipVoice con sus archivos adicionales 170 MB. Todos funcionan sin conexión tras la configuración.",
+      ],
+  "支持 Melo VITS、Kokoro 和 ZipVoice Distill INT8 中英文 ONNX 模型包（tar.bz2）。请选择匹配的架构，包内须含模型、词表、词典与规则文件；Kokoro 还需 voices.bin，ZipVoice 会补充下载声码器和英文词典。请确认许可证允许使用。":
+      [
+        "Supports Melo VITS, Kokoro and ZipVoice Distill INT8 Chinese/English ONNX tar.bz2 packages. Choose the matching architecture and include its required files. Kokoro needs voices.bin; ZipVoice downloads its vocoder and English lexicon separately. Check the model license.",
+        "Admite paquetes ONNX tar.bz2 de Melo VITS, Kokoro y ZipVoice Distill INT8 chino/inglés. Elige la arquitectura y sus archivos correspondientes. Kokoro necesita voices.bin; ZipVoice descarga su vocoder y diccionario inglés aparte. Comprueba la licencia.",
+      ],
+  "ZipVoice 需要先导入 1–15 秒单声道 16 位 PCM WAV 和对应文字，建议使用自己的录音；参考音色仅存本机。": [
+    "ZipVoice requires a 1–15 second mono PCM16 WAV and its transcript. Use your own recording. Reference voices stay on this device.",
+    "ZipVoice requiere un WAV PCM16 mono de 1–15 segundos y su transcripción. Usa tu propia grabación. La voz de referencia permanece en este dispositivo.",
+  ],
+  "ZipVoice Emilia 预训练模型仅限非商用（CC-BY-NC）。": [
+    "ZipVoice Emilia pretrained weights are for noncommercial use only (CC-BY-NC).",
+    "Los pesos preentrenados ZipVoice Emilia son solo para uso no comercial (CC-BY-NC).",
+  ],
+  "导入 ZipVoice 参考音色": [
+    "Import ZipVoice reference voice",
+    "Importar voz de referencia ZipVoice",
+  ],
+  "ZipVoice 参考文字": [
+    "ZipVoice reference transcript",
+    "Transcripción de referencia ZipVoice",
+  ],
+  "填写参考音频中说出的原文": [
+    "Enter the exact words spoken in the reference audio",
+    "Introduce las palabras exactas del audio de referencia",
+  ],
+  "ZipVoice 参考音色已保存": [
+    "ZipVoice reference voice saved",
+    "Voz de referencia ZipVoice guardada",
+  ],
+
+  "模型架构": ["Model architecture", "Arquitectura del modelo"],
+  "已安装": ["Installed", "Instalado"],
+  "未安装": ["Not installed", "Sin instalar"],
+  "系统语音使用设备已安装的音色。Melo 首次下载约 167 MB，Kokoro 约 147 MB，安装后均可离线听书。": [
+    "System TTS uses installed device voices. Melo downloads about 167 MB and Kokoro about 147 MB. Both work offline after installation.",
+    "La voz del sistema usa las voces instaladas. Melo descarga unos 167 MB y Kokoro unos 147 MB. Ambos funcionan sin conexión tras la instalación.",
+  ],
+  "离线模型暂按语音片段续播，暂停后可能重读当前片段；不提供逐字时间对齐。": [
+    "Offline voices resume by audio chunk and may repeat the current chunk after pausing. Word-level timing is unavailable.",
+    "Las voces locales reanudan por fragmentos y pueden repetir el fragmento actual al pausar. No hay sincronización por palabra.",
+  ],
+  "支持 Melo VITS 和 Kokoro 中英文 ONNX 模型包（tar.bz2）。请选择匹配的架构，包内须含模型、词表、词典与规则文件；Kokoro 还需 voices.bin。请确认许可证允许使用。":
+      [
+        "Supports Melo VITS and Chinese/English Kokoro ONNX tar.bz2 packages. Choose the matching architecture. Include the model, tokens, lexicons and rules; Kokoro also needs voices.bin. Check the model license before use.",
+        "Admite paquetes ONNX tar.bz2 de Melo VITS y Kokoro chino/inglés. Elige la arquitectura correspondiente. Incluye modelo, tokens, diccionarios y reglas; Kokoro requiere voices.bin. Comprueba la licencia.",
+      ],
   "原文语言": ["Original language", "Idioma original"],
   "自动识别": ["Automatic detection", "Detección automática"],
   "原文立即朗读；首段语言识别不准时可手动指定。": [

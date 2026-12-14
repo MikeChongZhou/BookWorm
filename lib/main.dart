@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'diagnostics/app_log.dart';
 import 'translation/translation_settings.dart';
+import 'translation/translation_file.dart';
 import 'cloud/cloud_error.dart';
 
 import 'cloud/native_icloud_provider.dart';
@@ -31,6 +32,7 @@ import 'cloud/drive_providers.dart';
 import 'cloud/icloud_provider.dart';
 import 'cloud/library_sync.dart';
 import 'cloud/progress_sync.dart';
+import 'cloud/translation_sync.dart';
 import 'cloud/progress_upload_queue.dart';
 import 'cloud/sync_diagnostics.dart';
 import 'screens/reader_screen.dart';
@@ -76,8 +78,26 @@ Future<void> main() async {
   await BookAudioHandler.initialize();
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
+      'Qwen3.5 · Qwen Team / Alibaba',
+    ], await rootBundle.loadString('assets/licenses/qwen35.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Qwen3 · Qwen Team / Alibaba',
+    ], await rootBundle.loadString('assets/licenses/qwen3.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Hunyuan-0.5B · Tencent',
+    ], await rootBundle.loadString('assets/licenses/hunyuan.txt'));
+    yield LicenseEntryWithLineBreaks([
       'MeloTTS model · MyShell.ai',
     ], await rootBundle.loadString('assets/licenses/melo.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Kokoro-82M · hexgrad',
+    ], await rootBundle.loadString('assets/licenses/kokoro.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'ZipVoice · code Apache-2.0 / Emilia weights CC-BY-NC',
+    ], await rootBundle.loadString('assets/licenses/zipvoice.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Vocos · Charactr Inc.',
+    ], await rootBundle.loadString('assets/licenses/vocos.txt'));
   });
   runApp(const ReaderApp());
 }
@@ -365,6 +385,63 @@ class _LibraryScreenState extends State<LibraryScreen>
           ICloudProvider.production(),
         GoogleDriveProvider.production(),
       ];
+  StreamSubscription<String>? _translationSubscription;
+  Timer? _translationUploadTimer;
+  final Set<String> _pendingTranslations = {};
+  bool _uploadingTranslations = false;
+  void _queueTranslation(String id) {
+    if (!mounted) return;
+    _pendingTranslations.add(id);
+    _translationUploadTimer?.cancel();
+    _translationUploadTimer = Timer(
+      const Duration(seconds: 1),
+      _uploadTranslations,
+    );
+  }
+
+  Future<void> _uploadTranslations() async {
+    final cloud = active, library = store;
+    if (_uploadingTranslations ||
+        cloud == null ||
+        library == null ||
+        !mounted) {
+      return;
+    }
+    _uploadingTranslations = true;
+    try {
+      while (_pendingTranslations.isNotEmpty &&
+          mounted &&
+          identical(active, cloud)) {
+        final id = _pendingTranslations.first;
+        _pendingTranslations.remove(id);
+        try {
+          final book =
+              liveBook(id) ?? books.where((book) => book.id == id).firstOrNull;
+          if (book == null) continue;
+          if (mounted) update(() => status = t('正在上传翻译文件'));
+          await TranslationSync(
+            Directory('${library.root.parent.path}/translations'),
+            device,
+          ).upload(cloud, id, position: book.position());
+          if (mounted) update(() => status = t('翻译文件已同步'));
+        } catch (error) {
+          _pendingTranslations.add(id);
+          AppLog.instance.record(
+            'sync',
+            'translation_upload_pending',
+            fields: {
+              'provider': cloud.name,
+              'errorType': error.runtimeType.toString(),
+            },
+          );
+          break;
+        }
+      }
+    } finally {
+      _uploadingTranslations = false;
+    }
+  }
+
   CloudProvider? active;
   late final paragraphUploads = ProgressUploadQueue((snapshot) async {
     final cloud = active, library = store;
@@ -377,6 +454,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         library,
         device,
       ).push(MeasuredCloud(cloud, trace), snapshot);
+      _queueTranslation(snapshot['id'] as String);
       AppLog.instance.record(
         'sync',
         uploaded
@@ -391,6 +469,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   @override
   void initState() {
     super.initState();
+    _translationSubscription = TranslationFile.changes.stream.listen(
+      _queueTranslation,
+    );
     WidgetsBinding.instance.addObserver(this);
     appMenu.setMethodCallHandler((call) async {
       if (call.method == 'showAbout') unawaited(openAbout());
@@ -411,6 +492,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     appMenu.setMethodCallHandler(null);
     autoSync?.cancel();
     bookPollTimer?.cancel();
+    _translationUploadTimer?.cancel();
+    unawaited(_translationSubscription?.cancel() ?? Future<void>.value());
     paragraphUploads.close();
     catalog.dispose();
     revision.dispose();
@@ -577,6 +660,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> pollCloudBooks() async {
+    unawaited(_uploadTranslations());
     final cloud = active, library = store;
     if (cloud == null || library == null || busy || syncing || !mounted) return;
     update(() => syncing = true);

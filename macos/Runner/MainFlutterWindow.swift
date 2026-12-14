@@ -26,7 +26,7 @@ final class BookWormICloud {
     channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result: result) }
   }
   private func valid(_ key: String) -> Bool {
-    key.range(of: "^(book-[a-f0-9]{64}(-[0-9]+\\.part|\\.manifest)|position-[a-f0-9]{64}-[a-f0-9]+\\.json)$", options: .regularExpression) != nil
+    key.range(of: "^(book-[a-f0-9]{64}(-[0-9]+\\.part|\\.manifest)|position-[a-f0-9]{64}-[a-f0-9]+\\.json|translation-([a-f0-9]{64}\\.manifest|part-[a-f0-9]{64}\\.bin))$", options: .regularExpression) != nil
   }
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]

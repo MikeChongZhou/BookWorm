@@ -10,6 +10,8 @@ import '../storage/local_library.dart';
 import '../importing/book_importer.dart';
 import 'cloud_provider.dart';
 import 'progress_sync.dart';
+import 'translation_sync.dart';
+import '../diagnostics/app_log.dart';
 import 'sync_diagnostics.dart';
 
 class RemotePosition {
@@ -89,7 +91,32 @@ class LibrarySync {
           break;
         }
       }
-      if (!found) return SyncResult();
+      if (!found) {
+        final ids = <String>{};
+        for (final key in keys) {
+          final match = TranslationSync.manifestPattern.firstMatch(key);
+          if (match != null &&
+              await File('${library.root.path}/${match.group(1)}.json')
+                  .exists()) {
+            ids.add(match.group(1)!);
+          }
+        }
+        final positions = <String, Map<String, dynamic>>{};
+        for (final id in ids) {
+          final data = jsonDecode(
+            await File('${library.root.path}/$id.json').readAsString(),
+          );
+          if (data is Map) positions[id] = Map<String, dynamic>.from(data);
+        }
+        await _syncTranslations(
+          measured,
+          keys,
+          ids,
+          upload: false,
+          positions: positions,
+        );
+        return SyncResult();
+      }
       return await _run(
         measured,
         trace,
@@ -100,6 +127,31 @@ class LibrarySync {
       );
     } finally {
       trace.finish();
+    }
+  }
+
+  Future<void> _syncTranslations(
+    CloudProvider cloud,
+    Set<String> known,
+    Iterable<String> ids, {
+    bool upload = true,
+    Map<String, Map<String, dynamic>> positions = const {},
+  }) async {
+    try {
+      await TranslationSync(
+        Directory('${library.root.parent.path}/translations'),
+        deviceId,
+      ).sync(cloud, known, ids, upload: upload, positions: positions);
+    } catch (error) {
+      // Translation sidecars never prevent books or progress from syncing.
+      AppLog.instance.record(
+        'sync',
+        'translation_sync_failed',
+        fields: {
+          'provider': cloud.name,
+          'errorType': error.runtimeType.toString(),
+        },
+      );
     }
   }
 
@@ -116,6 +168,11 @@ class LibrarySync {
     status?.call('正在检查私人云文件');
     final known = snapshot ?? (await cloud.list()).toSet();
     var local = await trace.measure('library_load', library.load);
+    // Preserve the direction before progress sync advances the slower device.
+    final translationPositions = {
+      for (final book in local)
+        book.id: (liveBook?.call(book.id) ?? book).position(),
+    };
     final progress = ProgressSync(library, deviceId);
     Future<void> syncProgress(List<LocalBook> books) async {
       status?.call('正在同步阅读进度');
@@ -281,6 +338,12 @@ class LibrarySync {
         local.where((book) => !previousIds.contains(book.id)).toList(),
       );
     }
+    await _syncTranslations(
+      cloud,
+      known,
+      local.map((book) => book.id),
+      positions: translationPositions,
+    );
     return result;
   }
 

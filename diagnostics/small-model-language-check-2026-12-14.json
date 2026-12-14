@@ -1,0 +1,115 @@
+{
+  "fixture": "Public Analects, Xue Er opening two sentences",
+  "environment": "Mac native llama.cpp CPU; not iPhone; generation elapsed excludes model loading",
+  "evaluation": "Human review of this single fixture; JSON/schema test pass is not translation quality acceptance",
+  "runs": [
+    {
+      "model": "hunyuan-0.5b",
+      "target": "es",
+      "elapsedMs": 1911,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "¿Esto es el texto de la ",
+        "background": "En el momento, aprende y se adapta. ¿No es más que decirlo? Si un amigo viene desde lejos, ¿no es más que sentirse feliz?",
+        "sourceLanguage": "zh"
+      },
+      "variant": "current-prompt"
+    },
+    {
+      "model": "hunyuan-0.5b",
+      "target": "pt",
+      "elapsedMs": 1945,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "学而时习之，不亦说乎？有朋自远方来，不亦乐乎？",
+        "background": "《论语》是儒家经典之一，主要记载了孔子及其弟子们的言行。这句话出自《论语·学而》，意思是学习时要时常实践，这并不奇怪；朋友从远方来，也并不奇怪。",
+        "sourceLanguage": "zh"
+      },
+      "variant": "current-prompt"
+    },
+    {
+      "model": "qwen3-0.6b",
+      "target": "es",
+      "elapsedMs": 2746,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "El estudio de la vida y el aprendizaje se siente agradable; por ejemplo, si se estudia durante un tiempo determinado, es también una experiencia agradable. Hay amigos que llegan de allí, no es nada complicado, y eso también es una experiencia agradable.",
+        "background": "En el capítulo 'L'Ética', el texto menciona la importancia del estudio de la vida y el aprendizaje. La idea central es que estudiar se siente agradable, lo cual refleja la importancia de la disciplina en la vida humana.",
+        "sourceLanguage": "zh"
+      },
+      "variant": "current-prompt"
+    },
+    {
+      "model": "qwen3-0.6b",
+      "target": "pt",
+      "elapsedMs": 2602,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "Pensando em aulas, se exercita, não é ruim? Há amigos de longe que se encontram, não é triste? ",
+        "background": "Este trecho da lição '学而' (Learning) do livro '论语' (Mencius) explica o significado das palavras '学而' e '习之', destacando a paixão por aprender e se exercitar. A expressão é uma forma de expressar a felicidade em encontrar amigos e se dedicar à educação.",
+        "sourceLanguage": "zh"
+      },
+      "variant": "current-prompt"
+    },
+    {
+      "model": "qwen3.5-0.8b",
+      "target": "es",
+      "elapsedMs": 3408,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "En el libro \"La Lección de los Hombres\" (Lunyu), se dice: 'Si estudias y aprendes a practicar lo que has aprendido, no es un gusto. Si se reúnen amigos desde lejos, también no es un gusto.'",
+        "background": "Este texto pertenece al capítulo 'El Arte del Estudio' (Chángxué) de la obra \"La Lección de los Hombres\" de Confucio, una obra fundamental en la filosofía china que enfatiza el compromiso con lo aprendido y la reciprocidad entre el estudio y la práctica.",
+        "sourceLanguage": "zh"
+      },
+      "variant": "current-prompt"
+    },
+    {
+      "model": "qwen3.5-0.8b",
+      "target": "pt",
+      "elapsedMs": 2418,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "学而时习之，不亦说乎？有朋自远方来，不亦乐乎？",
+        "background": "这段文字出自《论语·学而》。原文意为：学习知识并时常加以温习，这难道不是令人愉悦的事情吗？朋友从远方来访，这难道不是快乐的事吗？",
+        "sourceLanguage": "zh"
+      },
+      "variant": "current-prompt"
+    },
+    {
+      "model": "hunyuan-0.5b",
+      "target": "pt",
+      "elapsedMs": 2520,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "O ditado de Confucius, 'Aso é a verdade que as pessoas do bundo não sabem?' Ao aprender com seus colegas, não é mais um sinal para o que dizem? Eles vieram do longe, mas ainda estão felizes.'",
+        "background": "This excerpt is from the book 'O ditado de Confucius' by Confucius. It's a classic Chinese text that explores themes of learning and friendship. The speaker is addressing the reader about the importance of practicing with friends and the joy they find when they come from afria.",
+        "sourceLanguage": "zh"
+      },
+      "variant": "explicit-Portuguese-name"
+    },
+    {
+      "model": "qwen3-0.6b",
+      "target": "pt",
+      "elapsedMs": 2697,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "Aprendendo quando se repete, não é apenas uma alegria. Há amigos que se encontram de longe, e não é apenas um bem-estar — mas também é alegria.",
+        "background": "Este texto da Igreja Católica menciona o ensino como uma forma de alegação, expressando a felicidade do aprendizado em contextos repetidos. A ideia de 'alegria' e 'bem-estar' reflete a sensação de contentamento ao se aprender.",
+        "sourceLanguage": "zh"
+      },
+      "variant": "explicit-Portuguese-name"
+    },
+    {
+      "model": "qwen3.5-0.8b",
+      "target": "pt",
+      "elapsedMs": 4084,
+      "fixture": "public-analects-xue-er",
+      "output": {
+        "translation": "O que eu aprendeu, quando eu estudia e depois exercitei, não é um mal. Se um amigo se juntar a mim de longe, não é também uma alegria.",
+        "background": "Esta passagem da 'Lei dos Anjos' (Leyenda do Livro) é frequentemente associada à filosofia chinesa, mas o contexto histórico revela que ela pertence ao texto original do livro 'Liúxíng' (Prática das Letras), que foi traduzido por Confucio. A frase 'O que eu aprendeu, quando eu estudia e depois exercitei' refere-se a uma prática de estudo contínuo e repetitivo. O termo 'soulful' (alegria) aqui não se refere à emoção física, mas sim ao estado de satisfação e prazer na realização do aprendizado.",
+        "sourceLanguage": "zh"
+      },
+      "variant": "explicit-Portuguese-name"
+    }
+  ]
+}

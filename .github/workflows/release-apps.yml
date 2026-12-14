@@ -72,7 +72,8 @@ jobs:
       - if: matrix.platform == 'macos'
         name: Build macOS release
         run: |
-          flutter build macos --release --config-only --build-name=${{ steps.meta.outputs.version }} --build-number=${{ steps.meta.outputs.build }} --dart-define-from-file=cloud-config.release.json
+          python3 scripts/prepare_macos_runtime.py
+          flutter build macos --release --config-only --no-pub --build-name=${{ steps.meta.outputs.version }} --build-number=${{ steps.meta.outputs.build }} --dart-define-from-file=cloud-config.release.json
           (cd macos && pod install)
           xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release -derivedDataPath build/macos CODE_SIGNING_ALLOWED=NO build
       - if: matrix.platform == 'macos'

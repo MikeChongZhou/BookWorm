@@ -303,38 +303,6 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  Future<void> voices() async {
-    try {
-      await player.initialize();
-      final values = await player.engine.voices();
-      if (!mounted) return;
-      if (values.isEmpty) {
-        message('没有可用系统音色，请在系统中安装语音资源');
-        return;
-      }
-      final chosen = await showModalBottomSheet<Map<String, String>>(
-        context: context,
-        showDragHandle: true,
-        builder: (c) => SafeArea(
-          child: ListView(
-            children: values
-                .map(
-                  (v) => ListTile(
-                    title: Text(v['name'] ?? context.tr('系统语音')),
-                    subtitle: Text(v['locale'] ?? ''),
-                    onTap: () => Navigator.pop(c, v),
-                  ),
-                )
-                .toList(),
-          ),
-        ),
-      );
-      if (chosen != null) await player.setVoice(chosen);
-    } catch (e) {
-      if (mounted) message('读取系统声音失败：$e');
-    }
-  }
-
   Future<void> speeds() async {
     final value = await showModalBottomSheet<double>(
       context: context,
@@ -834,11 +802,6 @@ class _ReaderScreenState extends State<ReaderScreen>
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: voices,
-                    icon: const Icon(Icons.record_voice_over_outlined),
-                    label: Text(context.tr('声音')),
-                  ),
-                  TextButton.icon(
                     onPressed: speeds,
                     icon: const Icon(Icons.speed),
                     label: Text('${(player.speed * 2).toStringAsFixed(1)}×'),
@@ -1209,6 +1172,14 @@ class _ReaderScreenState extends State<ReaderScreen>
                 ),
               ],
             ),
+          if (player.preparingOffline)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                '${context.tr('译文会先保存，再开始播放；实际耗时取决于段落长度和设备。')} '
+                '${player.offlinePrepared}/${player.offlinePreparationTotal}',
+              ),
+            ),
           if (player.buffering)
             Padding(
               padding: const EdgeInsets.all(8),
@@ -1221,7 +1192,18 @@ class _ReaderScreenState extends State<ReaderScreen>
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                   const SizedBox(width: 10),
-                  Text(context.tr('正在准备语音…')),
+                  Flexible(
+                    child: Text(
+                      context.tr(
+                        player.preparingOffline
+                            ? '正在准备离线翻译，约需 60 秒'
+                            : player.offlineTranslationMode &&
+                                  player.lessonStatus == '正在准备下一段离线翻译'
+                            ? '正在准备下一段离线翻译'
+                            : '正在准备语音…',
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),

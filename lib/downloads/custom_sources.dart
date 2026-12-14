@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:xml/xml.dart';
 
 import 'book_catalog.dart';
+import 'public_catalog_policy.dart';
 
 Uri sourceUri(String value) {
   final uri = Uri.parse(value.trim());
@@ -24,9 +25,24 @@ bool bookUrl(Uri url) =>
   final base = sourceUri(url);
   final books = <CatalogBook>[];
   final pages = <String>{};
-  void add(String href, String title, [String author = '', String mime = '']) {
+  void add(
+    String href,
+    String title, [
+    String author = '',
+    String mime = '',
+    String description = '',
+    List<String> subjects = const [],
+  ]) {
     final resolved = base.resolve(href);
     if (resolved.scheme != 'https' || resolved.userInfo.isNotEmpty) return;
+    if (!PublicCatalogPolicy.allows(
+      title: title,
+      url: resolved.toString(),
+      description: description,
+      subjects: subjects,
+    )) {
+      return;
+    }
     final type = switch (mime) {
       'application/epub+zip' => 'epub',
       'application/pdf' => 'pdf',
@@ -42,6 +58,8 @@ bool bookUrl(Uri url) =>
           id: 'custom:${sha256.convert(utf8.encode(resolved.toString()))}',
           title: label,
           author: author,
+          description: description,
+          subjects: subjects,
           source: source,
           pageUrl: resolved.toString(),
           format: type ?? resolved.path.split('.').last.toLowerCase(),
@@ -76,7 +94,29 @@ bool bookUrl(Uri url) =>
       )) {
         final href = link.getAttribute('href');
         if (href != null) {
-          add(href, title, author, link.getAttribute('type') ?? '');
+          final description = entry.childElements
+              .where(
+                (e) => e.name.local == 'summary' || e.name.local == 'content',
+              )
+              .map((e) => e.innerText)
+              .join('\n');
+          final subjects = entry.childElements
+              .where((e) => e.name.local == 'category')
+              .expand(
+                (e) => [
+                  e.getAttribute('term') ?? '',
+                  e.getAttribute('label') ?? '',
+                ],
+              )
+              .toList();
+          add(
+            href,
+            title,
+            author,
+            link.getAttribute('type') ?? '',
+            description,
+            subjects,
+          );
         }
       }
     }

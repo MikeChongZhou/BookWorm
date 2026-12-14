@@ -4,6 +4,8 @@ import '../l10n/app_strings.dart';
 import '../translation/translation_settings.dart';
 import '../translation/online_services.dart';
 import '../translation/openrouter_login.dart';
+import '../translation/device_translation_runtime.dart';
+import 'device_translation_card.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -196,12 +198,21 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
             ),
             DropdownButtonFormField<String>(
               key: ValueKey('translation-provider-${settings.provider}'),
-              initialValue: settings.provider,
+              initialValue:
+                  settings.provider == 'device' &&
+                      !DeviceTranslationRuntime.supported
+                  ? null
+                  : settings.provider,
               decoration: InputDecoration(labelText: context.tr('翻译方式')),
               items: [
+                if (DeviceTranslationRuntime.supported)
+                  DropdownMenuItem(
+                    value: 'device',
+                    child: Text(context.tr('设备离线模型')),
+                  ),
                 DropdownMenuItem(
                   value: 'local',
-                  child: Text(context.tr('本地模型（Ollama）')),
+                  child: Text(context.tr('电脑或局域网模型（Ollama）')),
                 ),
                 DropdownMenuItem(
                   value: 'online',
@@ -211,6 +222,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
               onChanged: (v) {
                 if (v != null && !loggingIn) {
                   save(() async {
+                    await DeviceTranslationRuntime.instance.unload();
                     if (v == 'online' && settings.onlineEndpoint.isEmpty) {
                       await settings.selectService('openrouter');
                     } else {
@@ -221,6 +233,10 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                 }
               },
             ),
+            if (settings.provider == 'device')
+              DeviceTranslationRuntime.supported
+                  ? const DeviceTranslationCard()
+                  : Text(context.tr('设备离线翻译目前仅支持 iPhone 和 Android')),
             if (settings.provider == 'online') ...[
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
@@ -355,11 +371,12 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
               onChanged: (v) =>
                   save(() => settings.update(includeBackground: v)),
             ),
-            OutlinedButton.icon(
-              onPressed: loggingIn ? null : configure,
-              icon: const Icon(Icons.tune),
-              label: Text(context.tr('配置翻译服务')),
-            ),
+            if (settings.provider != 'device')
+              OutlinedButton.icon(
+                onPressed: loggingIn ? null : configure,
+                icon: const Icon(Icons.tune),
+                label: Text(context.tr('配置翻译服务')),
+              ),
             Text(context.tr('朗读使用当前语音引擎；Melo 仅支持中文和英文，其他语言请选择系统语音并安装对应音色。')),
             if (error != null)
               Text(

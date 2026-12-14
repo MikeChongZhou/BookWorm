@@ -20,7 +20,7 @@ class NativeICloudProvider implements CloudProvider, CloudTransferLimits {
   bool get configured =>
       container.startsWith('iCloud.') && container.length > 7;
   static bool validKey(String key) => RegExp(
-    r'^(book-[a-f0-9]{64}(?:-\d+\.part|\.manifest)|position-[a-f0-9]{64}-[a-f0-9]+\.json)$',
+    r'^(book-[a-f0-9]{64}(?:-\d+\.part|\.manifest)|position-[a-f0-9]{64}-[a-f0-9]+\.json|translation-(?:[a-f0-9]{64}\.manifest|part-[a-f0-9]{64}\.bin))$',
   ).hasMatch(key);
   Future<T?> call<T>(String method, [Map<String, Object>? arguments]) async {
     if (!configured) throw const CloudFailure('此构建尚未配置 iCloud 容器与登录');

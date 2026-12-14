@@ -1,9 +1,11 @@
 import Flutter
 import UIKit
 import AVFoundation
+import Darwin
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var cpuPolicy: BookWormCpuPolicy?
   private var privateCloud: BookWormICloud?
   private var speechRenderer: BookWormSpeechRenderer?
   private var audioTransition: BookWormAudioTransition?
@@ -12,6 +14,7 @@ import AVFoundation
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    cpuPolicy = BookWormCpuPolicy()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -34,6 +37,8 @@ import AVFoundation
 final class BookWormAudioTransition {
   private let channel: FlutterMethodChannel
   private var task: UIBackgroundTaskIdentifier = .invalid
+  private var preparationUsers = 0
+  private var previousIdleTimerDisabled = false
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "bookworm/audio_transition", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
@@ -48,6 +53,24 @@ final class BookWormAudioTransition {
         }
         result(nil)
       case "end": self.end(); result(nil)
+      case "beginPreparation":
+        if self.preparationUsers == 0 {
+          self.previousIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
+          UIApplication.shared.isIdleTimerDisabled = true
+        }
+        self.preparationUsers += 1
+        result(nil)
+      case "endPreparation":
+        self.preparationUsers = max(0, self.preparationUsers - 1)
+        if self.preparationUsers == 0 {
+          UIApplication.shared.isIdleTimerDisabled = self.previousIdleTimerDisabled
+        }
+        result(nil)
+      case "resourceStatus": result(BookWormCpuPolicy.shared?.status() ?? [:])
+      case "diagnosticScreenAwake":
+        let previous = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
+        result(previous)
       default: result(FlutterMethodNotImplemented)
       }
     }
@@ -152,7 +175,7 @@ final class BookWormICloud {
     channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result: result) }
   }
   private func valid(_ key: String) -> Bool {
-    key.range(of: "^(book-[a-f0-9]{64}(-[0-9]+\\.part|\\.manifest)|position-[a-f0-9]{64}-[a-f0-9]+\\.json)$", options: .regularExpression) != nil
+    key.range(of: "^(book-[a-f0-9]{64}(-[0-9]+\\.part|\\.manifest)|position-[a-f0-9]{64}-[a-f0-9]+\\.json|translation-([a-f0-9]{64}\\.manifest|part-[a-f0-9]{64}\\.bin))$", options: .regularExpression) != nil
   }
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
@@ -240,4 +263,67 @@ final class BookWormICloud {
       }
     }
   }
+}
+
+// The policy is written by native lifecycle notifications before a Dart worker
+// can start the next decode. This remains readable after the screen is locked.
+final class BookWormCpuPolicy {
+  static weak var shared: BookWormCpuPolicy?
+  private var observers: [NSObjectProtocol] = []
+  private var memoryWarnings = 0
+  private var inBackground = true
+  private var lastCpu = 0.0
+  private var lastTime = Date().timeIntervalSinceReferenceDate
+  private let path = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("bookworm-cpu-policy.json")
+  init() {
+    Self.shared = self
+    lastCpu = cpuSeconds()
+    let backgroundNames: [Notification.Name] = [UIApplication.willResignActiveNotification,
+      UIApplication.didEnterBackgroundNotification, UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification]
+    let foregroundNames: [Notification.Name] = [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification]
+    for name in backgroundNames {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.inBackground = true; self?.write()
+      })
+    }
+    for name in foregroundNames {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.inBackground = false; self?.write()
+      })
+    }
+    observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+      self?.memoryWarnings += 1
+      self?.write()
+    })
+    inBackground = UIApplication.shared.applicationState != .active
+    write()
+  }
+  private func cpuSeconds() -> Double {
+    var value = rusage()
+    guard getrusage(RUSAGE_SELF, &value) == 0 else { return -1 }
+    return Double(value.ru_utime.tv_sec + value.ru_stime.tv_sec) + Double(value.ru_utime.tv_usec + value.ru_stime.tv_usec) / 1_000_000
+  }
+  private func write() {
+    let data: [String: Any] = ["pid": getpid(), "background": inBackground,
+                              "memoryWarnings": memoryWarnings]
+    if let bytes = try? JSONSerialization.data(withJSONObject: data) {
+      try? bytes.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+  }
+  func status() -> [String: Any] {
+    // Scene-based apps do not always deliver application notifications in the
+    // same order. Confirm background state and refresh the worker's policy.
+    if UIApplication.shared.applicationState != .active { inBackground = true }
+    write()
+    let now = Date().timeIntervalSinceReferenceDate
+    let cpu = cpuSeconds()
+    let elapsed = now - lastTime
+    let percent = elapsed > 0 && cpu >= lastCpu ? (cpu - lastCpu) / elapsed * 100 : -1
+    lastTime = now; lastCpu = cpu
+    return ["background": inBackground,
+            "protectedDataAvailable": UIApplication.shared.isProtectedDataAvailable,
+            "cpuSeconds": cpu, "cpuPercent": percent,
+            "memoryWarnings": memoryWarnings, "thermalState": ProcessInfo.processInfo.thermalState.rawValue]
+  }
+  deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
 }

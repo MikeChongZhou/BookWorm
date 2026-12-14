@@ -1,0 +1,57 @@
+name: llamadart
+description: 'Run LLMs on-device in Flutter and Dart: local AI chat, tool calling, embeddings, vision and speech with GGUF (llama.cpp) and LiteRT-LM models on mobile, desktop and web.'
+version: 0.28.0
+homepage: https://llamadart.leehack.com
+documentation: https://llamadart.leehack.com/docs/intro
+repository: https://github.com/leehack/llamadart
+issue_tracker: https://github.com/leehack/llamadart/issues
+topics:
+  - llm
+  - ai
+  - on-device
+  - offline
+  - gguf
+
+screenshots:
+  - description: The llamadart chat example answering a question with a local Qwen3.5 0.8B model on an iPhone.
+    path: screenshots/chat-phone.webp
+  - description: The chat example on macOS answering a coding question with a local model, accelerated by Metal.
+    path: screenshots/chat-desktop.webp
+  - description: The chat example's on-device image generation screen showing a 512 px image made with the SDXS model.
+    path: screenshots/image-generation.webp
+
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  web:
+  windows:
+
+environment:
+  sdk: ^3.10.7
+
+dependencies:
+  archive: ^4.0.7
+  ffi: ^2.1.0
+  path: ^1.8.3
+  http: ^1.1.0
+  crypto: ^3.0.0
+  web: ^1.0.0
+  code_assets: '>=1.0.0 <3.0.0'
+  hooks: '>=1.0.0 <3.0.0'
+  logging: ^1.3.0
+  meta: ^1.16.0
+  yaml: ^3.1.3
+  dinja: ^1.3.2
+  image: ^4.11.1
+
+dev_dependencies:
+  analyzer: '>=8.0.0 <15.0.0'
+  coverage: 1.16.2
+  ffigen: ^23.0.0
+  html: ^0.15.6
+  lints: ^6.1.0
+  markdown: ^7.3.1
+  pub_semver: ^2.1.4
+  test: ^1.26.3

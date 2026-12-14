@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'online_services.dart';
+import 'device_translation_models.dart';
 import 'translation_credentials.dart';
 
 import 'dart:io';
@@ -22,6 +23,7 @@ class TranslationSettings extends ChangeNotifier {
   String get onlineService =>
       OnlineTranslationService.forEndpoint(onlineEndpoint).id;
   String onlineEndpoint = '', onlineModel = '';
+  String deviceModel = 'qwen3.5-2b';
   static const languages = {
     'system': '跟随系统',
     'zh': '简体中文',
@@ -42,16 +44,31 @@ class TranslationSettings extends ChangeNotifier {
   String get resolvedTarget => targetLanguage == 'system'
       ? PlatformDispatcher.instance.locale.toLanguageTag()
       : targetLanguage;
-  String get endpoint => provider == 'local' ? localEndpoint : onlineEndpoint;
-  String get model => provider == 'local' ? localModel : onlineModel;
+  String get endpoint => provider == 'device'
+      ? ''
+      : provider == 'local'
+      ? localEndpoint
+      : onlineEndpoint;
+  String get model => provider == 'device'
+      ? deviceModel
+      : provider == 'local'
+      ? localModel
+      : onlineModel;
   String get fingerprint =>
       '$provider|$endpoint|$model|$resolvedTarget|$sourceLanguage';
   static const secure = FlutterSecureStorage(
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
   Future<void>? _loading;
+  bool _loaded = false;
   Future<void> _writes = Future.value();
-  Future<void> load() => _loading ??= _load();
+  Future<void> load() {
+    if (_loaded) return Future<void>.value();
+    return _loading ??= _load().then((_) {
+      _loaded = true;
+    });
+  }
+
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
     enabled = p.getBool('translation_enabled') ?? false;
@@ -64,9 +81,15 @@ class TranslationSettings extends ChangeNotifier {
             (source != 'system' && languages.containsKey(source))
         ? source
         : 'auto';
-    provider = p.getString('translation_provider') == 'online'
-        ? 'online'
+    final savedProvider = p.getString('translation_provider');
+    provider = ['local', 'online', 'device'].contains(savedProvider)
+        ? savedProvider!
         : 'local';
+    final savedDeviceModel = p.getString('translation_device_model');
+    deviceModel =
+        DeviceTranslationModel.all.any((m) => m.id == savedDeviceModel)
+        ? savedDeviceModel!
+        : 'qwen3.5-2b';
     localEndpoint = p.getString('translation_local_endpoint') ?? localEndpoint;
     localModel = p.getString('translation_local_model') ?? '';
     onlineEndpoint = p.getString('translation_online_endpoint') ?? '';
@@ -102,7 +125,7 @@ class TranslationSettings extends ChangeNotifier {
         throw ArgumentError('Unsupported source language');
       }
       final nextProvider = provider ?? this.provider;
-      if (!['local', 'online'].contains(nextProvider)) {
+      if (!['local', 'online', 'device'].contains(nextProvider)) {
         throw ArgumentError('Invalid provider');
       }
       final p = await SharedPreferences.getInstance();
@@ -114,9 +137,24 @@ class TranslationSettings extends ChangeNotifier {
       final nextSource = sourceLanguage ?? this.sourceLanguage;
       final nextEndpoint =
           endpoint?.trim() ??
-          (nextProvider == 'local' ? localEndpoint : onlineEndpoint);
+          (nextProvider == 'device'
+              ? ''
+              : nextProvider == 'local'
+              ? localEndpoint
+              : onlineEndpoint);
       final nextModel =
-          model?.trim() ?? (nextProvider == 'local' ? localModel : onlineModel);
+          model?.trim() ??
+          (nextProvider == 'device'
+              ? deviceModel
+              : nextProvider == 'local'
+              ? localModel
+              : onlineModel);
+      if (nextProvider == 'device') {
+        DeviceTranslationModel.byId(nextModel);
+        if (endpoint != null || apiKey != null) {
+          throw ArgumentError('Device translation has no endpoint or API key');
+        }
+      }
       if (endpoint != null && nextEndpoint.isNotEmpty) {
         validateEndpoint(nextEndpoint, local: nextProvider == 'local');
       }
@@ -150,6 +188,8 @@ class TranslationSettings extends ChangeNotifier {
       if (nextProvider == 'local') {
         localEndpoint = nextEndpoint;
         localModel = nextModel;
+      } else if (nextProvider == 'device') {
+        deviceModel = nextModel;
       } else {
         onlineEndpoint = nextEndpoint;
         onlineModel = nextModel;

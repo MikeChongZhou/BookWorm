@@ -79,7 +79,11 @@ class FileAudioTransport {
           _duration - p < const Duration(seconds: 5)) {
         unawaited(_hold());
       }
-      if (_duration > Duration.zero) progress?.call(p, _duration);
+      if (player.state == PlayerState.playing &&
+          _done?.isCompleted == false &&
+          _duration > Duration.zero) {
+        progress?.call(p, _duration);
+      }
     }, onError: _fail);
   }
 

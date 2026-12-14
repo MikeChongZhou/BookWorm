@@ -13,6 +13,10 @@ import 'chapter_timeline.dart';
 import '../translation/translation_settings.dart';
 import '../translation/paragraph_lesson.dart';
 import '../translation/paragraph_translator.dart';
+import '../translation/translation_file.dart';
+import '../translation/offline_reading_buffer.dart';
+import '../translation/translation_trace.dart';
+import '../translation/preparation_screen.dart';
 import 'file_audio_transport.dart';
 
 abstract class SpeechEngine {
@@ -140,6 +144,7 @@ class DeviceSpeech implements SpeechEngine, SpeechLanguage {
 
 class ReadingPlayer extends ChangeNotifier {
   final LocalBook book;
+  final bool trackHistory;
   final SpeechEngine engine;
   final TranslationSettings translationSettings;
   final ParagraphTranslator translator;
@@ -156,7 +161,112 @@ class ReadingPlayer extends ChangeNotifier {
   String? _lastSourceLanguage;
   String lessonText = '', lessonStatus = '';
   bool get translationMode => translationSettings.enabled;
+  bool get offlineTranslationMode =>
+      translationMode && translationSettings.provider == 'device';
+  OfflineReadingBuffer? _offlineBuffer;
+  String _offlineFingerprint = '';
+  bool preparingOffline = false, _offlineRestarting = false;
+  int offlinePrepared = 0, offlinePreparationTotal = 0;
+
+  OfflineReadingBuffer get _buffer {
+    if (_offlineBuffer == null ||
+        _offlineFingerprint != translationSettings.fingerprint) {
+      _offlineBuffer?.cancel();
+      _offlineBuffer = OfflineReadingBuffer(book, translator);
+      _offlineFingerprint = translationSettings.fingerprint;
+    }
+    return _offlineBuffer!;
+  }
+
+  List<ReadingParagraph> _offlineParagraphs(int count) => readingParagraphs(
+    book,
+    book.section,
+    book.offset,
+    count: count,
+    stopAtSection: stopAtSection,
+  );
+
+  Future<void> _prepareOffline(int generation) async {
+    final buffer = _buffer;
+    final acquired = await PreparationScreen.begin();
+    try {
+      if (generation != _generation || disposed || !offlineTranslationMode) {
+        return;
+      }
+      do {
+        if (generation != _generation || disposed || !offlineTranslationMode) {
+          return;
+        }
+        final background = translationSettings.includeBackground;
+        preparingOffline = true;
+        buffering = true;
+        lessonStatus = '正在准备离线翻译，约需 60 秒';
+        notifyListeners();
+        await buffer.warmUp(
+          _offlineParagraphs(2),
+          translationSettings.resolvedTarget,
+          background,
+          (ready, total) {
+            if (generation != _generation || disposed) return;
+            offlinePrepared = ready;
+            offlinePreparationTotal = total;
+            notifyListeners();
+          },
+        );
+        if (generation != _generation || disposed || !offlineTranslationMode) {
+          return;
+        }
+        if (background == translationSettings.includeBackground) break;
+      } while (true);
+      buffer.lookAhead(
+        _offlineParagraphs(3),
+        translationSettings.resolvedTarget,
+        translationSettings.includeBackground,
+      );
+    } finally {
+      await PreparationScreen.end(acquired);
+      if (generation == _generation && !disposed) {
+        preparingOffline = false;
+        lessonStatus = '';
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _restartOfflineSettings() async {
+    if (_offlineRestarting) return;
+    _offlineRestarting = true;
+    final resume = playing || buffering;
+    try {
+      final stopping = pause(source: 'translation_settings_change');
+      final expectedGeneration = _generation;
+      await stopping;
+      if (expectedGeneration != _generation || disposed) return;
+      _offlineBuffer = null;
+      _offlineFingerprint = '';
+      resetTranslation();
+      if (resume && !disposed) unawaited(play());
+    } finally {
+      _offlineRestarting = false;
+    }
+  }
+
   void _translationChanged() {
+    if (!disposed &&
+        ready &&
+        (playing || buffering) &&
+        (_offlineBuffer != null || offlineTranslationMode) &&
+        (_offlineFingerprint != translationSettings.fingerprint ||
+            !offlineTranslationMode)) {
+      unawaited(
+        _restartOfflineSettings().catchError((Object e) {
+          if (!disposed) {
+            error = '切换离线翻译设置失败，请重试';
+            notifyListeners();
+          }
+        }),
+      );
+    }
     if (!disposed &&
         _studyActive &&
         _lessonPhase == 2 &&
@@ -195,18 +305,26 @@ class ReadingPlayer extends ChangeNotifier {
   DateTime _lastSave = DateTime.now();
   Duration? _historyAudioPosition;
   int _historyFallbackMs = 0;
+  final Future<bool> Function() backgroundPlayback;
   ReadingPlayer(
     this.book,
     this.engine,
     this.persist, {
     TranslationSettings? translationSettings,
     ParagraphTranslator? translator,
-  }) : translationSettings =
+    this.trackHistory = true,
+    Future<bool> Function()? backgroundPlayback,
+  }) : backgroundPlayback =
+           backgroundPlayback ?? PreparationScreen.isBackground,
+       translationSettings =
            translationSettings ?? TranslationSettings.instance,
        translator =
            translator ??
-           ConfiguredParagraphTranslator(
-             translationSettings ?? TranslationSettings.instance,
+           CachedParagraphTranslator(
+             ConfiguredParagraphTranslator(
+               translationSettings ?? TranslationSettings.instance,
+             ),
+             book.id,
            ) {
     this.translationSettings.addListener(_translationChanged);
     engine.progress((start, end) {
@@ -222,7 +340,7 @@ class ReadingPlayer extends ChangeNotifier {
       (engine as SpeechTiming).playbackProgress((position, duration) {
         if (!playing || disposed || book.section != _spokenSection) return;
         final previous = _historyAudioPosition;
-        if (previous != null && position > previous) {
+        if (trackHistory && previous != null && position > previous) {
           ReadingHistory.instance.add(
             book,
             Duration(
@@ -252,7 +370,7 @@ class ReadingPlayer extends ChangeNotifier {
       if (!playing || disposed || buffering) return;
       if (!mediaClock) {
         final now = _clock.elapsedMilliseconds;
-        if (now > _historyFallbackMs) {
+        if (trackHistory && now > _historyFallbackMs) {
           ReadingHistory.instance.add(
             book,
             Duration(milliseconds: now - _historyFallbackMs),
@@ -292,7 +410,7 @@ class ReadingPlayer extends ChangeNotifier {
   SpeechSpan get sentence => timeline.sentenceAt(book.offset);
   Future<void> _save() async {
     try {
-      unawaited(ReadingHistory.instance.save());
+      if (trackHistory) unawaited(ReadingHistory.instance.save());
       await persist();
     } catch (e) {
       AppLog.instance.record(
@@ -335,13 +453,15 @@ class ReadingPlayer extends ChangeNotifier {
       if (!ready) await initialize();
       await beforePlay?.call();
       if (generation != _generation || disposed) return;
+      if (offlineTranslationMode) await _prepareOffline(generation);
+      if (generation != _generation || disposed) return;
       playing = true;
       notifyListeners();
       while (playing && generation == _generation && !disposed) {
         final index = book.section, text = book.sections[index].text;
         if (book.offset >= text.length) {
           if (index == book.sections.length - 1) {
-            ReadingHistory.instance.complete(book);
+            if (trackHistory) ReadingHistory.instance.complete(book);
             break;
           }
           if (stopAtSection) break;
@@ -469,13 +589,37 @@ class ReadingPlayer extends ChangeNotifier {
     return 'en';
   }
 
+  Future<bool> _backgroundBeforeReady(Future<ParagraphLesson> future) async {
+    var ready = false;
+    final settled = future.then<void>(
+      (_) {
+        ready = true;
+      },
+      onError: (Object _, StackTrace _) {
+        ready = true;
+      },
+    );
+    while (!ready) {
+      if (await backgroundPlayback()) return true;
+      if (!ready) {
+        await Future.any<void>([
+          settled,
+          Future<void>.delayed(const Duration(milliseconds: 250)),
+        ]);
+      }
+    }
+    return false;
+  }
+
   Future<void> _playTranslatedParagraph(int generation) async {
     final section = book.section;
     final source = book.sections[section].text;
     final start = book.offset;
-    var end = source.indexOf('\n', book.offset);
-    if (end < 0) end = source.length;
-    if (end - start > 12000) end = chunkEnd(source, start, 12000);
+    final end = translationParagraphEnd(
+      source,
+      start,
+      offlineTranslationMode ? 3000 : 12000,
+    );
     if (end <= start || source.substring(start, end).trim().isEmpty) {
       book.locate(section, (end + 1).clamp(0, source.length));
       return;
@@ -483,6 +627,12 @@ class ReadingPlayer extends ChangeNotifier {
     final original = source.substring(start, end);
     final key = '$section:$start:$end:${translationSettings.fingerprint}';
     final target = translationSettings.resolvedTarget;
+    final sourcePosition = TranslationPosition.inBook(
+      book,
+      section,
+      start,
+      end,
+    );
     _studyActive = true;
     _spokenSection = section;
     try {
@@ -492,6 +642,62 @@ class ReadingPlayer extends ChangeNotifier {
         _lessonEnd = end;
         book.locate(section, start);
         book.audioOffsetMs = 0;
+      }
+      if (offlineTranslationMode) {
+        final paragraph = ReadingParagraph(
+          section,
+          start,
+          end,
+          original,
+          book.sections[section].title,
+        );
+        if (_lesson == null) {
+          lessonStatus = '正在准备下一段离线翻译';
+          buffering = true;
+          notifyListeners();
+          final future = _buffer.ensure(
+            paragraph,
+            target,
+            translationSettings.includeBackground,
+          );
+          // Long silent waits let iOS suspend an audio app. In the background,
+          // narrate the original while the existing inference job keeps running.
+          if (await _backgroundBeforeReady(future)) {
+            late final Future<(ParagraphLesson?, Object?, StackTrace?)> pending;
+            pending = future.then<(ParagraphLesson?, Object?, StackTrace?)>(
+              (value) {
+                if (!disposed &&
+                    _lessonKey == key &&
+                    identical(_pendingLesson, pending)) {
+                  _lesson = value;
+                  _lessonResult = (value, null, null);
+                  _lastSourceLanguage = value.sourceLanguage;
+                }
+                return (value, null, null);
+              },
+              onError: (Object error, StackTrace stack) {
+                if (!disposed &&
+                    _lessonKey == key &&
+                    identical(_pendingLesson, pending)) {
+                  _lessonResult = (null, error, stack);
+                }
+                return (null, error, stack);
+              },
+            );
+            _pendingLesson = pending;
+          } else {
+            final value = await future;
+            if (generation != _generation || disposed) return;
+            _lesson = value;
+            _lastSourceLanguage = value.sourceLanguage;
+          }
+          if (generation != _generation || disposed) return;
+        }
+        _buffer.lookAhead(
+          _offlineParagraphs(3),
+          target,
+          translationSettings.includeBackground,
+        );
       }
       if (_lesson == null && _pendingLesson == null && !_skipLesson) {
         if (_lessonResult?.$2 != null) {
@@ -550,13 +756,20 @@ class ReadingPlayer extends ChangeNotifier {
               _skipLesson = true;
               _pendingLesson = null;
               _lessonWithin = Duration.zero;
-              if (translator is TranslationCancellation) {
-                (translator as TranslationCancellation).cancelPending();
+              if (!offlineTranslationMode &&
+                  translator is TranslationCancellation) {
+                TranslationTrace.cancel(
+                  translator as TranslationCancellation,
+                  'original_deadline',
+                );
               }
               AppLog.instance.record(
                 'translation',
                 'deadline_missed',
-                fields: {'reason': 'original_finished'},
+                fields: {
+                  'reason': 'original_finished',
+                  ...sourcePosition.fields,
+                },
               );
             }
             final notice = switch (target.split('-').first) {
@@ -602,22 +815,55 @@ class ReadingPlayer extends ChangeNotifier {
             _lessonWithin = Duration.zero;
             continue;
           }
-          if (_lesson!.background.isEmpty) {
+          if (!_lesson!.backgroundAvailable) {
+            if (offlineTranslationMode && await backgroundPlayback()) {
+              // Keep real audio moving; missing enrichment can be cached later.
+              _buffer
+                  .ensure(
+                    ReadingParagraph(
+                      section,
+                      start,
+                      end,
+                      original,
+                      book.sections[section].title,
+                    ),
+                    target,
+                    true,
+                  )
+                  .then<void>((_) {}, onError: (Object _, StackTrace _) {});
+              _lessonPhase++;
+              _lessonCursor = 0;
+              _lessonWithin = Duration.zero;
+              continue;
+            }
             lessonStatus = '正在生成背景介绍';
             buffering = true;
             notifyListeners();
-            final value = await translator.translate(
-              original: original,
-              targetLanguage: target,
-              bookTitle: book.title,
-              chapterTitle: book.sections[section].title,
-              includeBackground: true,
-            );
+            final value = offlineTranslationMode
+                ? await _buffer.ensure(
+                    ReadingParagraph(
+                      section,
+                      start,
+                      end,
+                      original,
+                      book.sections[section].title,
+                    ),
+                    target,
+                    true,
+                  )
+                : await translator.translate(
+                    original: original,
+                    targetLanguage: target,
+                    bookTitle: book.title,
+                    chapterTitle: book.sections[section].title,
+                    includeBackground: true,
+                  );
             if (generation != _generation || disposed) return;
             _lesson = ParagraphLesson(
               translation: _lesson!.translation,
               background: value.background,
               sourceLanguage: _lesson!.sourceLanguage,
+              backgroundGenerated: true,
             );
             if (!translationSettings.includeBackground) continue;
           }
@@ -717,10 +963,14 @@ class ReadingPlayer extends ChangeNotifier {
     }
   }
 
-  Future<void> pause() async {
+  Future<void> pause({String source = 'playback_pause'}) async {
+    _offlineBuffer?.cancel();
+    preparingOffline = false;
+    offlinePrepared = 0;
+    offlinePreparationTotal = 0;
     final wasStudy = _studyActive;
     if (translator is TranslationCancellation) {
-      (translator as TranslationCancellation).cancelPending();
+      TranslationTrace.cancel(translator as TranslationCancellation, source);
     }
     _pendingLesson = null;
     _generation++;
@@ -743,7 +993,7 @@ class ReadingPlayer extends ChangeNotifier {
 
   Future<void> seek(int section, int offset) async {
     final resume = playing || buffering;
-    await pause();
+    await pause(source: 'seek_position');
     resetTranslation();
     book.locate(section, offset);
     _spokenSection = -1;
@@ -759,7 +1009,7 @@ class ReadingPlayer extends ChangeNotifier {
       milliseconds: target.inMilliseconds.clamp(0, duration.inMilliseconds),
     );
     final (span, within) = timeline.atTime(time);
-    await pause();
+    await pause(source: 'seek_time');
     resetTranslation();
     book.locate(book.section, span.start);
     if (mediaClock) {
@@ -783,7 +1033,7 @@ class ReadingPlayer extends ChangeNotifier {
       seekTime(position + Duration(seconds: seconds));
   Future<void> setSpeed(double value) async {
     final resume = playing || buffering;
-    await pause();
+    await pause(source: 'speed_change');
     speed = value;
     await initialize();
     await engine.rate(speed);
@@ -793,7 +1043,7 @@ class ReadingPlayer extends ChangeNotifier {
 
   Future<void> setVoice(Map<String, String> value) async {
     final resume = playing || buffering;
-    await pause();
+    await pause(source: 'voice_change');
     await initialize();
     await engine.voice(value);
     _timelines.clear();
@@ -808,7 +1058,7 @@ class ReadingPlayer extends ChangeNotifier {
     if (minutes > 0) {
       _sleep = Timer(Duration(minutes: minutes), () {
         sleepDeadline = null;
-        unawaited(pause());
+        unawaited(pause(source: 'sleep_timer'));
       });
     }
     notifyListeners();
@@ -816,8 +1066,13 @@ class ReadingPlayer extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (disposed) return;
+    _offlineBuffer?.cancel();
     if (translator is TranslationCancellation) {
-      (translator as TranslationCancellation).cancelPending();
+      TranslationTrace.cancel(
+        translator as TranslationCancellation,
+        'reader_dispose',
+      );
     }
     translationSettings.removeListener(_translationChanged);
     disposed = true;

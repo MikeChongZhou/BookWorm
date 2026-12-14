@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'reading_player.dart';
+import '../diagnostics/app_log.dart';
 
 class BookAudioHandler extends BaseAudioHandler {
   static BookAudioHandler? instance;
@@ -37,12 +38,17 @@ class BookAudioHandler extends BaseAudioHandler {
   bool _resumeAfterInterruption = false;
   Future<void>? _interruptionPause;
   Future<void> handleInterruption(AudioInterruptionEvent event) async {
+    AppLog.instance.record(
+      'audio',
+      'interruption',
+      fields: {'phase': event.begin ? 'begin' : 'end', 'type': event.type.name},
+    );
     if (event.begin) {
       _resumeAfterInterruption =
           _resumeAfterInterruption ||
           (_player?.playing ?? false) ||
           (_player?.buffering ?? false);
-      _interruptionPause = _player?.pause();
+      _interruptionPause = _player?.pause(source: 'audio_interruption');
       await _interruptionPause;
     } else {
       await _interruptionPause;
@@ -68,7 +74,7 @@ class BookAudioHandler extends BaseAudioHandler {
     }
     if (previous != null && !identical(previous, player)) {
       previous.removeListener(_publish);
-      await previous.pause();
+      await previous.pause(source: 'book_switch');
       previous.dispose();
     }
     _player = player;
@@ -99,8 +105,9 @@ class BookAudioHandler extends BaseAudioHandler {
       unawaited(handleInterruption(event));
     });
     _noisy ??= _session!.becomingNoisyEventStream.listen((_) {
+      AppLog.instance.record('audio', 'route_became_noisy');
       _resumeAfterInterruption = false;
-      unawaited(pause());
+      unawaited(_player?.pause(source: 'audio_route_change') ?? Future.value());
     });
     if (!await _session!.setActive(true)) throw StateError('音频会话暂不可用，请稍后重试');
   }
@@ -182,7 +189,7 @@ class BookAudioHandler extends BaseAudioHandler {
   @override
   Future<void> pause() async {
     _resumeAfterInterruption = false;
-    await _player?.pause();
+    await _player?.pause(source: 'media_pause');
   }
 
   @override
