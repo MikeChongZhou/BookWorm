@@ -60,6 +60,46 @@ void main() {
   });
   tearDown(() => temp.delete(recursive: true));
 
+  test(
+    'delete clears cloud and ahead device, then regenerates from scratch',
+    () async {
+      final cloud = TransferCloud();
+      final a = TranslationSync(temp, 'A');
+      final other = Directory('${temp.path}/other');
+      final b = TranslationSync(other, 'B');
+      final source = CounterTranslator();
+      final translator = CachedParagraphTranslator(
+        source,
+        bookId,
+        directory: temp,
+      );
+      await lesson(translator);
+      final local = await TranslationFile.open(bookId, directory: temp);
+      await a.upload(cloud, bookId);
+      await b.sync(cloud, cloud.files.keys.toSet(), [bookId], upload: false);
+      final peer = await TranslationFile.open(bookId, directory: other);
+      expect(peer.entries, isNotEmpty);
+      await local.deleteLocal(provider: cloud.name);
+      expect(await local.file.exists(), isFalse);
+      expect(local.entries, isEmpty);
+      await a.sync(cloud, cloud.files.keys.toSet(), [bookId], upload: false);
+      expect(local.entries, isEmpty);
+      await a.upload(cloud, bookId);
+      final manifest = jsonDecode(
+        utf8.decode(cloud.files['translation-$bookId.manifest']!),
+      );
+      expect(manifest['size'], 0);
+      expect(manifest['parts'], isEmpty);
+      await b.upload(cloud, bookId, position: {'offset': 999});
+      expect(peer.entries, isEmpty);
+      expect(await peer.file.exists(), isFalse);
+      expect((await lesson(translator)).translation, 'Translation 2');
+      await a.upload(cloud, bookId);
+      await b.sync(cloud, cloud.files.keys.toSet(), [bookId], upload: false);
+      expect(peer.entries.values.single['translation'], 'Translation 2');
+    },
+  );
+
   test('English target repairs a cached Chinese paraphrase while preserving valid cache reuse', () async {
     final cache = await TranslationFile.open(bookId, directory: temp);
     final key = TranslationFile.key('原文', 'en', '书', '章');

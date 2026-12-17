@@ -50,6 +50,10 @@ class TranslationSync {
   }) => _serial(cloud, () async {
     for (final id in bookIds.where(validBook)) {
       final cache = await TranslationFile.open(id, directory: directory);
+      final revision = cache.revision;
+      await cache.flush();
+      final localEpoch = await cache.epoch(cloud.name);
+      var remoteEmpty = false;
       for (final key
           in known
               .where(
@@ -58,6 +62,7 @@ class TranslationSync {
                     manifestPattern.hasMatch(key),
               )
               .toList()) {
+        if (revision != cache.revision) break;
         final raw = await cloud.read(key);
         if (raw.length > 256 * 1024) throw const CloudFailure('翻译文件目录过大');
         final manifest = jsonDecode(utf8.decode(raw));
@@ -80,9 +85,32 @@ class TranslationSync {
             )) {
           throw const CloudFailure('云端翻译阅读进度无效');
         }
-        // Only reading progress selects the direction. Equal progress keeps
+        final remoteEpoch = manifest['resetEpoch'] ?? 0;
+        if (remoteEpoch is! int ||
+            remoteEpoch < 0 ||
+            remoteEpoch > 9007199254740991) {
+          throw const CloudFailure('云端翻译文件格式无效');
+        }
+        if (remoteEpoch < localEpoch) break;
+        if (remoteEpoch > 0 && manifest['size'] == 0) {
+          if (manifest['parts'].isNotEmpty ||
+              manifest['hash'] != sha256.convert(const <int>[]).toString()) {
+            throw const CloudFailure('云端翻译文件校验失败');
+          }
+          if (revision != cache.revision) break;
+          if (remoteEpoch > localEpoch) {
+            await cache.deleteLocal(
+              provider: cloud.name,
+              remoteEpoch: remoteEpoch,
+            );
+          }
+          remoteEmpty = true;
+          break;
+        }
+        // Within one generation only reading progress selects the direction. Equal progress keeps
         // the current local copy; the file contents are never compared.
-        if (cache.entries.isNotEmpty &&
+        if (remoteEpoch == localEpoch &&
+            cache.entries.isNotEmpty &&
             _compare(remotePosition, localPosition) <= 0) {
           continue;
         }
@@ -127,14 +155,21 @@ class TranslationSync {
         }
         final rows = await compute(_decodeRows, content);
         if (rows is! List) throw const CloudFailure('翻译文件格式无效');
-        await cache.replace(rows);
+        if (revision != cache.revision) break;
+        await cache.replace(
+          rows,
+          provider: cloud.name,
+          remoteEpoch: remoteEpoch > localEpoch ? remoteEpoch : null,
+        );
         // Do not upload the just-downloaded file again with an older position.
         positions = {
           ...positions,
           id: Map<String, dynamic>.from(remotePosition),
         };
       }
-      if (upload) {
+      if (upload &&
+          revision == cache.revision &&
+          !(remoteEmpty && cache.entries.isEmpty)) {
         await _upload(cloud, id, cache, known, positions[id] ?? const {});
       }
     }
@@ -147,7 +182,8 @@ class TranslationSync {
   }) async {
     if (!validBook(bookId)) return;
     final cache = await TranslationFile.open(bookId, directory: directory);
-    if (cache.entries.isEmpty) return;
+    await cache.flush();
+    if (cache.entries.isEmpty && await cache.epoch(cloud.name) == 0) return;
     final known = (await cloud.list()).toSet();
     await sync(cloud, known, [bookId], positions: {bookId: position});
   }
@@ -169,8 +205,14 @@ class TranslationSync {
     Set<String>? known,
     Map<String, dynamic> position,
   ) async {
-    if (cache.entries.isEmpty) return;
-    final bytes = await compute(_encodeRows, cache.snapshot());
+    final revision = cache.revision;
+    final epoch = await cache.epoch(cloud.name);
+    if (revision != cache.revision || (cache.entries.isEmpty && epoch == 0)) {
+      return;
+    }
+    final bytes = cache.entries.isEmpty
+        ? Uint8List(0)
+        : await compute(_encodeRows, cache.snapshot());
     if (bytes.length > maxSize) throw const CloudFailure('翻译文件超过同步大小限制');
     final hash = sha256.convert(bytes).toString();
     final key = 'translation-$id.manifest';
@@ -192,6 +234,7 @@ class TranslationSync {
       known?.add(partKey);
       parts.add({'hash': partHash, 'size': content.length});
     }
+    if (revision != cache.revision) return;
     // Publish only after every immutable part is confirmed.
     await cloud.write(
       key,
@@ -200,6 +243,7 @@ class TranslationSync {
           jsonEncode({
             'schema': 1,
             'bookId': id,
+            if (epoch > 0) 'resetEpoch': epoch,
             'position': {
               for (final field in ['section', 'offset', 'audioOffsetMs'])
                 field: position[field] ?? 0,

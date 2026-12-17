@@ -64,9 +64,9 @@ class BlockingCloud extends MemoryCloud {
 
 class FakeLibrary extends LocalLibrary {
   final LocalBook book;
-  FakeLibrary([LocalBook? book])
+  FakeLibrary([LocalBook? book, Directory? root])
     : book = book ?? sample(),
-      super(Directory('/unused-test-library'));
+      super(root ?? Directory('/unused-test-library'));
   @override
   Future<List<LocalBook>> load() async => [book];
   @override

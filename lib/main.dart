@@ -385,6 +385,46 @@ class _LibraryScreenState extends State<LibraryScreen>
           ICloudProvider.production(),
         GoogleDriveProvider.production(),
       ];
+  final _translated = <String>{};
+  StreamSubscription<(String, bool)>? _availability;
+  Directory get _translationDir =>
+      Directory('${store!.root.parent.path}/translations');
+  void _watchTranslations() {
+    final dir = _translationDir;
+    final changed = <String>{};
+    var scanning = true;
+    _availability = TranslationFile.availability.stream.listen((event) {
+      final (path, present) = event;
+      if (scanning) changed.add(path);
+      if (present ? _translated.add(path) : _translated.remove(path)) {
+        update(() {});
+      }
+    });
+    unawaited(() async {
+      try {
+        if (!await dir.exists()) return;
+        await for (final item in dir.list(followLinks: false)) {
+          if (!mounted) return;
+          if (item is File &&
+              item.path.endsWith('.translations.jsonl') &&
+              !changed.contains('${dir.path}/${item.uri.pathSegments.last}')) {
+            _translated.add('${dir.path}/${item.uri.pathSegments.last}');
+          }
+        }
+      } on FileSystemException {
+        AppLog.instance.record('translation', 'index_read_failed');
+      } finally {
+        scanning = false;
+        changed.clear();
+        if (mounted && _translated.isNotEmpty) update(() {});
+      }
+    }());
+  }
+
+  bool _hasTranslation(LocalBook book) => _translated.contains(
+    '${_translationDir.path}/${TranslationFile.filename(book.id)}',
+  );
+
   StreamSubscription<String>? _translationSubscription;
   Timer? _translationUploadTimer;
   final Set<String> _pendingTranslations = {};
@@ -494,6 +534,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     bookPollTimer?.cancel();
     _translationUploadTimer?.cancel();
     unawaited(_translationSubscription?.cancel() ?? Future<void>.value());
+    unawaited(_availability?.cancel());
     paragraphUploads.close();
     catalog.dispose();
     revision.dispose();
@@ -534,6 +575,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ).join();
       await prefs!.setString('bookworm_device', device);
       store = widget.library ?? await LocalLibrary.open();
+      if (mounted) _watchTranslations();
       books = await store!.load();
       if (widget.library == null) unawaited(catalog.refreshDaily());
       final cloudName = prefs!.getString('bookworm_cloud');
@@ -858,6 +900,46 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
     }
     if (active == cloud) await sync();
+  }
+
+  Future<void> _deleteTranslation(LocalBook book) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(t('删除翻译文件？')),
+        content: Text(
+          '${book.title}\n\n${active != null || prefs?.getString('bookworm_cloud') != null ? t('同步后，当前私人云和其他设备的旧译文也会清空。') : ''}${t('将暂停本书播放，删除本机译文和背景介绍，保留原书和阅读进度。下次开启翻译听书时按需重新生成。')}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: Text(t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(t('删除翻译文件')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final cache = await TranslationFile.open(
+        book.id,
+        directory: _translationDir,
+      );
+      final player = BookAudioHandler.instance?.player;
+      if (player != null && player.book.id == book.id) {
+        await player.pause(source: 'translation_file_delete');
+        player.resetTranslation();
+      }
+      final provider = active?.name ?? prefs?.getString('bookworm_cloud');
+      await cache.deleteLocal(provider: provider ?? '');
+      if (provider != null) _queueTranslation(book.id);
+      toast(t('已删除翻译文件'));
+    } catch (_) {
+      toast(t('删除翻译文件失败'));
+    }
   }
 
   Future<void> remove(LocalBook book) async {
@@ -1333,10 +1415,37 @@ class _LibraryScreenState extends State<LibraryScreen>
                                                             ),
                                                           ),
                                                         ),
+                                                        if (_hasTranslation(b))
+                                                          Tooltip(
+                                                            message: t(
+                                                              '已有翻译文件',
+                                                            ),
+                                                            child: Icon(
+                                                              Icons.translate,
+                                                              size: 17,
+                                                              color:
+                                                                  Theme.of(
+                                                                        context,
+                                                                      )
+                                                                      .colorScheme
+                                                                      .primary,
+                                                              semanticLabel: t(
+                                                                '已有翻译文件',
+                                                              ),
+                                                            ),
+                                                          ),
                                                         PopupMenuButton<String>(
                                                           tooltip: t('书籍操作'),
                                                           onSelected: (s) {
-                                                            if (s == 'remove') {
+                                                            if (s ==
+                                                                'translation') {
+                                                              unawaited(
+                                                                _deleteTranslation(
+                                                                  b,
+                                                                ),
+                                                              );
+                                                            } else if (s ==
+                                                                'remove') {
                                                               unawaited(
                                                                 remove(b),
                                                               );
@@ -1356,6 +1465,15 @@ class _LibraryScreenState extends State<LibraryScreen>
                                                                 t('从当前位置听书'),
                                                               ),
                                                             ),
+                                                            if (_hasTranslation(
+                                                              b,
+                                                            ))
+                                                              PopupMenuItem(
+                                                                value: 'translation',
+                                                                child: Text(
+                                                                  t('删除翻译文件'),
+                                                                ),
+                                                              ),
                                                             PopupMenuItem(
                                                               value: 'remove',
                                                               child: Text(

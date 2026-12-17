@@ -1,4 +1,20 @@
 const translations = <String, List<String>>{
+  "同步后，当前私人云和其他设备的旧译文也会清空。": [
+    "Sync will also clear old translations in your connected cloud and on other devices. ",
+    "La sincronización también borrará las traducciones anteriores en la nube conectada y otros dispositivos. ",
+  ],
+  "已有翻译文件": ["Translation saved", "Traducción guardada"],
+  "删除翻译文件": ["Delete translation file", "Eliminar archivo de traducción"],
+  "删除翻译文件？": ["Delete translation file?", "¿Eliminar archivo de traducción?"],
+  "已删除翻译文件": ["Translation file deleted", "Archivo de traducción eliminado"],
+  "删除翻译文件失败": [
+    "Could not delete translation file",
+    "No se pudo eliminar el archivo de traducción",
+  ],
+  "将暂停本书播放，删除本机译文和背景介绍，保留原书和阅读进度。下次开启翻译听书时按需重新生成。": [
+    "Playback of this book will pause. Local translations and notes from the AI will be removed. Your book and progress will stay. Translations will regenerate as needed next time you listen with translation enabled.",
+    "Se pausará este libro y se eliminarán las traducciones y explicaciones locales. Se conservarán el libro y el progreso. Se regenerarán al escuchar con traducción activada.",
+  ],
   "译文会先保存，再开始播放；实际耗时取决于段落长度和设备。": [
     "Translations are saved before playback starts. Time depends on paragraph length and your device.",
     "Las traducciones se guardan antes de reproducir. El tiempo depende del texto y del dispositivo.",
